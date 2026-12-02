@@ -53,7 +53,7 @@ function M.falloff(dist, radius)
 end
 
 -- Damages every alive brick in the castle around (x, y). Returns destroyed bricks.
-function M.blast(castle, x, y, radius, damage, pierce)
+function M.blast(castle, x, y, radius, damage, pierce, wood_mult)
 	local destroyed = {}
 	for _, b in ipairs(castle.bricks) do
 		if b.alive then
@@ -62,7 +62,8 @@ function M.blast(castle, x, y, radius, damage, pierce)
 			local dist = math.sqrt(dx * dx + dy * dy)
 			local reach = radius + math.max(b.half_w, b.half_h)
 			if dist < reach then
-				local amount = damage * M.falloff(dist, reach)
+				local mult = (wood_mult and b.kind == "wood") and wood_mult or 1
+				local amount = damage * mult * M.falloff(dist, reach)
 				if amount > 1 and M.apply_damage(b, amount, pierce) then
 					table.insert(destroyed, b)
 				end

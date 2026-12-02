@@ -118,9 +118,14 @@ function M.icon(p)
 	return p.icon or "ui_star"
 end
 
-function M.random_three()
+function M.random_three(run)
 	local pool = {}
-	for _, p in ipairs(M.LIST) do pool[p] = true end
+	for _, p in ipairs(M.LIST) do
+		local skip = run and ((p.id == "x2x3" and run.x2x3) or (p.id == "nocd" and run.zero_cd))
+		if not skip then
+			pool[p] = true
+		end
+	end
 	local out = {}
 	while #out < 3 and next(pool) do
 		local keys = {}

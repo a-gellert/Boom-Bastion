@@ -267,12 +267,16 @@ function M.plan_falls(castle)
 	return falls
 end
 
--- Moves a room's data down by dy world pixels (visuals are tweened by the battle).
-function M.shift_room(room, dy)
+-- Moves a room's data down by dy world pixels and drop grid floors (visuals are tweened by the battle).
+function M.shift_room(room, dy, drop)
+	local drow = (drop or 0) * ROOM
 	for _, b in ipairs(room.bricks) do
 		b.wy = b.wy + dy
+		if drow ~= 0 then
+			b.row = b.row - drow
+		end
 	end
-	if room.unit then
+	if room.unit and not room.unit.flying and not room.unit.displaced then
 		room.unit.y = room.unit.y + dy
 	end
 	room.uy = room.uy + dy

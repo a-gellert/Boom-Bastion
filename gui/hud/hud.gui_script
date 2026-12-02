@@ -141,6 +141,13 @@ function init(self)
 	gui.set_enabled(self.hotseat_badge, false)
 	gui.set_enabled(self.hotseat_txt, false)
 
+	self.wind = 0
+	self.wind_pill = icon("ui_pill", 274, 686, 176, 42)
+	slice9(self.wind_pill, 14)
+	self.wind_txt = label("body", "", 274, 686, CREAM, 0.54)
+	gui.set_enabled(self.wind_pill, false)
+	gui.set_enabled(self.wind_txt, false)
+
 	self.hint = label("body", i18n.t("hint_aim"), 640, 128, SOFT)
 
 	-- tutorial hand (first launch only)
@@ -152,14 +159,27 @@ function init(self)
 	self.unit_portrait = {}
 	self.unit_labels = {}
 	self.unit_roles = {}
+	self.unit_hp_bg = {}
+	self.unit_hp_fill = {}
+	self.unit_cd = {}
 	for i, unit in ipairs(UNIT_SLOTS) do
 		local x = 492 + (i - 1) * 92
-		local bg = icon("ui_btn_dark", x, 64, 88, 88)
+		local bg = icon("ui_btn_dark", x, 66, 88, 88)
 		slice9(bg, 14)
-		local portrait = icon("portrait_" .. unit, x, 66, 68, 68)
-		local txt = label("body", i18n.t("unit_" .. unit), x, 18, WHITE, 0.56)
+		local portrait = icon("portrait_" .. unit, x, 76, 54, 54)
+		local hp_bg = icon("ui_bar_bg", x, 35, 64, 7)
+		gui.set_color(hp_bg, vmath.vector4(0.08, 0.10, 0.16, 0.92))
+		local hp_fill = icon("ui_bar_fill", x - 30, 35, 60, 5)
+		gui.set_pivot(hp_fill, gui.PIVOT_W)
+		gui.set_color(hp_fill, vmath.vector4(0.25, 0.85, 0.45, 1))
+		local cd_txt = label("label", "", x, 74, GOLD, 0.95)
+		gui.set_enabled(cd_txt, false)
+		local txt = label("body", i18n.t("unit_" .. unit), x, 13, WHITE, 0.54)
 		self.unit_bg[i] = bg
 		self.unit_portrait[i] = portrait
+		self.unit_hp_bg[i] = hp_bg
+		self.unit_hp_fill[i] = hp_fill
+		self.unit_cd[i] = cd_txt
 		self.unit_labels[i] = txt
 		self.unit_roles[i] = unit
 	end
@@ -316,10 +336,10 @@ function init(self)
 		local name_key = (key == "fortify") and "meta_fortify" or ((key == "power") and "meta_power" or "meta_vitality")
 		local name = label("body", i18n.t(name_key), 430, y, WHITE, 0.66)
 		local lvl = label("body", "", 660, y, CREAM, 0.62)
-		local cost = label("body", "", 780, y, GOLD, 0.62)
-		local btn = icon("ui_btn_gold", 930, y, 110, 58)
+		local cost = label("body", "", 770, y, GOLD, 0.62)
+		local btn = icon("ui_btn_gold", 915, y, 140, 70)
 		slice9(btn, 14)
-		local btn_txt = label("label", i18n.t("meta_buy"), 930, y, WHITE, 0.62)
+		local btn_txt = label("label", i18n.t("meta_buy"), 915, y, WHITE, 0.64)
 		self.meta_rows[i] = { key = key, name = name, lvl = lvl, cost = cost, btn = btn, btn_txt = btn_txt }
 		for _, n in ipairs({ name, lvl, cost, btn, btn_txt }) do table.insert(meta_nodes, n) end
 	end
@@ -410,16 +430,36 @@ function init(self)
 end
 
 -- ------------------------------------------------------------------ helpers
+local function refresh_wind(self, visible)
+	local w = self.wind or 0
+	local show = (visible ~= false) and w ~= 0
+	gui.set_enabled(self.wind_pill, show)
+	gui.set_enabled(self.wind_txt, show)
+	if show then
+		local arrow = (w > 0) and "  > " or " <  "
+		local txt = (w > 0) and (i18n.t("wind") .. arrow) or (arrow .. i18n.t("wind") .. "  ")
+		gui.set_text(self.wind_txt, txt .. tostring(math.abs(math.floor(w))))
+	end
+end
+
 local function set_hud_visible(self, visible)
 	for _, n in ipairs({ self.coin_pill, self.coin_icon, self.coins, self.pause_btn, self.pause_icon, self.hint }) do
 		gui.set_enabled(n, visible)
 	end
 	gui.set_enabled(self.hotseat_badge, visible and self.hotseat)
 	gui.set_enabled(self.hotseat_txt, visible and self.hotseat)
+	refresh_wind(self, visible)
+	local unit_count = (self.last_units and #self.last_units > 0) and #self.last_units or 4
 	for i = 1, 4 do
-		gui.set_enabled(self.unit_bg[i], visible)
-		gui.set_enabled(self.unit_portrait[i], visible)
-		gui.set_enabled(self.unit_labels[i], visible)
+		local show_u = visible and (i <= unit_count)
+		gui.set_enabled(self.unit_bg[i], show_u)
+		gui.set_enabled(self.unit_portrait[i], show_u)
+		gui.set_enabled(self.unit_labels[i], show_u)
+		gui.set_enabled(self.unit_hp_bg[i], show_u)
+		gui.set_enabled(self.unit_hp_fill[i], show_u)
+		if not show_u then
+			gui.set_enabled(self.unit_cd[i], false)
+		end
 	end
 end
 
@@ -434,8 +474,14 @@ local function refresh_meta(self)
 		local lvl = progress.level(row.key)
 		gui.set_text(row.lvl, i18n.t("meta_lv", { n = lvl }))
 		local maxed = lvl >= 10
-		gui.set_text(row.cost, maxed and i18n.t("max") or tostring(progress.cost(row.key)))
-		gui.set_color(row.cost, maxed and SOFT or GOLD)
+		local price = progress.cost(row.key)
+		local can_buy = (not maxed) and (self.gold >= price)
+		gui.set_text(row.cost, maxed and i18n.t("max") or tostring(price))
+		gui.set_color(row.cost, maxed and SOFT or (can_buy and GOLD or MUTED))
+		gui.play_flipbook(row.btn, can_buy and "ui_btn_gold" or "ui_btn_dark")
+		slice9(row.btn, 14)
+		gui.set_color(row.btn, can_buy and WHITE or LOCKED)
+		gui.set_color(row.btn_txt, can_buy and WHITE or MUTED)
 	end
 end
 
@@ -467,7 +513,7 @@ local function refresh_credits(self)
 end
 
 local function apply_hint(self)
-	if self.paused or self.result_open or self.perks_open or self.levels_open then
+	if self.paused or self.result_open or self.perks_open or self.levels_open or self.meta_open or self.credits_open or self.confirm_2p then
 		gui.set_text(self.hint, "")
 		return
 	end
@@ -553,6 +599,7 @@ function refresh_language(self)
 	refresh_meta(self)
 	refresh_levels(self)
 	refresh_credits(self)
+	refresh_wind(self, not (self.perks_open or self.result_open))
 	if self.result_open and self.result_msg then apply_result(self, self.result_msg) end
 	apply_hint(self)
 end
@@ -644,10 +691,30 @@ local function buy_meta(self, row)
 end
 
 function on_input(self, action_id, action)
+	if poki.ad_active() then return true end
+	if action_id == hash("escape") and action.pressed then
+		if self.confirm_2p then
+			audio.play_click()
+			close_confirm(self)
+			return true
+		elseif self.credits_open then
+			audio.play_click()
+			close_credits(self)
+			return true
+		elseif self.levels_open then
+			audio.play_click()
+			close_levels(self)
+			return true
+		elseif self.meta_open then
+			audio.play_click()
+			close_meta(self)
+			return true
+		end
+		return false
+	end
 	if action_id ~= hash("touch") or not action.pressed then
 		return false
 	end
-	if poki.ad_active() then return true end
 
 	if self.confirm_2p then
 		if gui.pick_node(self.confirm_yes_btn, action.x, action.y) then
@@ -661,7 +728,7 @@ function on_input(self, action_id, action)
 			close_confirm(self)
 			return true
 		end
-		return false
+		return true
 	end
 
 	if self.credits_open then
@@ -670,7 +737,7 @@ function on_input(self, action_id, action)
 			close_credits(self)
 			return true
 		end
-		return false
+		return true
 	end
 
 	if self.levels_open then
@@ -693,7 +760,7 @@ function on_input(self, action_id, action)
 				return true
 			end
 		end
-		return false
+		return true
 	end
 
 	if self.meta_open then
@@ -708,11 +775,11 @@ function on_input(self, action_id, action)
 			close_meta(self)
 			return true
 		end
-		return false
+		return true
 	end
 
 	if self.perks_open then
-		if self.perk_chosen then return false end
+		if self.perk_chosen then return true end
 		for i, bg in ipairs(self.perk_card_bg) do
 			if gui.pick_node(bg, action.x, action.y) then
 				audio.play_click()
@@ -721,7 +788,7 @@ function on_input(self, action_id, action)
 				return true
 			end
 		end
-		return false
+		return true
 	end
 
 	if self.result_open then
@@ -749,7 +816,7 @@ function on_input(self, action_id, action)
 			refresh_levels(self)
 			return true
 		end
-		return false
+		return true
 	end
 
 	if self.paused then
@@ -811,7 +878,7 @@ function on_input(self, action_id, action)
 			msg.post("/main#main", "toggle_pause")
 			return true
 		end
-		return false
+		return true
 	end
 
 	if self.can_select then
@@ -841,20 +908,27 @@ function on_message(self, message_id, message, sender)
 		self.side = message.side or "player"
 		self.current_level = message.level_id or 1
 		self.last_state = message.state or "aim"
-		gui.set_enabled(self.hotseat_badge, self.hotseat)
-		gui.set_enabled(self.hotseat_txt, self.hotseat)
+		self.wind = message.wind or 0
+		local hud_on = not (self.perks_open or self.result_open)
+		refresh_wind(self, hud_on)
+		gui.set_enabled(self.hotseat_badge, hud_on and self.hotseat)
+		gui.set_enabled(self.hotseat_txt, hud_on and self.hotseat)
 		if self.hotseat then
 			gui.set_text(self.hotseat_txt, "2P · " .. (self.side == "enemy" and "P2" or "P1"))
 		end
 		for i, row in ipairs(units) do
 			local bg = self.unit_bg[i]
 			if bg then
+				gui.set_enabled(bg, hud_on)
+				gui.set_enabled(self.unit_portrait[i], hud_on)
+				gui.set_enabled(self.unit_labels[i], hud_on)
 				if row.role and self.unit_roles[i] ~= row.role then
 					self.unit_roles[i] = row.role
 					gui.play_flipbook(self.unit_portrait[i], "portrait_" .. row.role)
 				end
 				if row.label then gui.set_text(self.unit_labels[i], row.label) end
-				local ready = row.alive and (row.cooldown or 0) == 0
+				local cd = row.cooldown or 0
+				local ready = row.alive and cd == 0
 				local alpha = ready and 1 or 0.38
 				gui.play_flipbook(bg, row.selected and "ui_btn_gold" or "ui_btn_dark")
 				gui.set_slice9(bg, vmath.vector4(14, 14, 14, 14))
@@ -863,13 +937,30 @@ function on_message(self, message_id, message, sender)
 				gui.set_color(self.unit_labels[i], vmath.vector4(1, 1, 1, alpha))
 				local s = row.selected and 1.06 or 1.0
 				gui.set_scale(self.unit_portrait[i], vmath.vector3(s, s, 1))
+				local ratio = row.alive and math.max(0, math.min(1, (row.hp or 0) / math.max(1, row.max_hp or 100))) or 0
+				gui.set_enabled(self.unit_hp_bg[i], hud_on and row.alive)
+				gui.set_enabled(self.unit_hp_fill[i], hud_on and row.alive)
+				if row.alive then
+					gui.set_scale(self.unit_hp_fill[i], vmath.vector3(math.max(0.05, ratio), 1, 1))
+					local bar_col = (ratio > 0.5) and vmath.vector4(0.25, 0.85, 0.45, 1)
+						or ((ratio > 0.25) and vmath.vector4(0.98, 0.76, 0.22, 1) or vmath.vector4(1.0, 0.22, 0.20, 1))
+					gui.set_color(self.unit_hp_fill[i], bar_col)
+				end
+				local show_cd = hud_on and row.alive and cd > 0
+				gui.set_enabled(self.unit_cd[i], show_cd)
+				if show_cd then
+					gui.set_text(self.unit_cd[i], tostring(cd))
+				end
 			end
 		end
 		for i = #units + 1, 4 do
-			gui.set_color(self.unit_bg[i], vmath.vector4(1, 1, 1, 0.12))
-			gui.set_color(self.unit_portrait[i], vmath.vector4(1, 1, 1, 0.12))
-			gui.set_color(self.unit_labels[i], vmath.vector4(1, 1, 1, 0.12))
+			gui.set_enabled(self.unit_bg[i], false)
+			gui.set_enabled(self.unit_portrait[i], false)
+			gui.set_enabled(self.unit_labels[i], false)
 			gui.set_text(self.unit_labels[i], "")
+			gui.set_enabled(self.unit_hp_bg[i], false)
+			gui.set_enabled(self.unit_hp_fill[i], false)
+			gui.set_enabled(self.unit_cd[i], false)
 		end
 		apply_hint(self)
 		if self.last_state == "aim" and self.current_level == 1 and not self.hotseat then
@@ -902,15 +993,18 @@ function on_message(self, message_id, message, sender)
 		local n = self.dmg_nodes[self.dmg_index]
 		pcall(gui.cancel_animation, n, "position")
 		pcall(gui.cancel_animation, n, "color")
-		gui.set_text(n, tostring(math.floor(message.amount or 0)))
+		local is_heal = message.heal and true or false
+		local txt = is_heal and tostring(message.amount or "") or tostring(math.floor(message.amount or 0))
+		gui.set_text(n, txt)
 		gui.set_position(n, vmath.vector3(sx, sy, 0))
-		gui.set_color(n, vmath.vector4(1, 1, 1, 1))
+		gui.set_color(n, is_heal and vmath.vector4(0.45, 1.0, 0.55, 1) or WHITE)
 		gui.set_scale(n, vmath.vector3(0.95, 0.95, 1))
 		gui.set_enabled(n, true)
 		gui.animate(n, "position", vmath.vector3(sx, sy + 48, 0), gui.EASING_OUTQUAD, 0.75)
-		gui.animate(n, "color", vmath.vector4(1, 0.9, 0.8, 0), gui.EASING_OUTQUAD, 0.75, 0, function(_, node)
-			gui.set_enabled(node, false)
-		end, gui.PLAYBACK_ONCE_FORWARD)
+		gui.animate(n, "color", is_heal and vmath.vector4(0.45, 1.0, 0.55, 0) or vmath.vector4(1, 0.9, 0.8, 0),
+			gui.EASING_OUTQUAD, 0.75, 0, function(_, node)
+				gui.set_enabled(node, false)
+			end, gui.PLAYBACK_ONCE_FORWARD)
 
 	elseif message_id == hash("show_word") then
 		local sx, sy = camera.world_to_screen(message.x or 640, message.y or 360)
@@ -966,10 +1060,10 @@ function on_message(self, message_id, message, sender)
 			pcall(gui.cancel_animation, n, "position")
 			pcall(gui.cancel_animation, n, "color")
 			gui.set_text(n, "+" .. tostring(message.gain))
-			gui.set_position(n, vmath.vector3(120, 708, 0))
+			gui.set_position(n, vmath.vector3(108, 650, 0))
 			gui.set_color(n, vmath.vector4(0.98, 0.76, 0.22, 1))
 			gui.set_enabled(n, true)
-			gui.animate(n, "position", vmath.vector3(120, 730, 0), gui.EASING_OUTQUAD, 1.1)
+			gui.animate(n, "position", vmath.vector3(108, 672, 0), gui.EASING_OUTQUAD, 1.1)
 			gui.animate(n, "color", vmath.vector4(0.98, 0.76, 0.22, 0), gui.EASING_OUTQUAD, 1.1, 0, function(_, node)
 				gui.set_enabled(node, false)
 			end, gui.PLAYBACK_ONCE_FORWARD)

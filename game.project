@@ -13,6 +13,7 @@ high_dpi = 1
 [project]
 title = Bastion Blast
 version = 1.0.0
+dependencies#0 = https://github.com/defold/extension-poki-sdk/archive/refs/tags/4.1.0.zip
 
 [graphics]
 opengl_version_hint = 42
@@ -42,3 +43,4 @@ safe_area_mode = both
 
 [sdk]
 target = mock
+

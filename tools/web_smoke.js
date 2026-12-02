@@ -31,12 +31,30 @@ if (!Number.isFinite(VW) || !Number.isFinite(VH)) {
 }
 const PORT = 8760 + Math.floor(Math.random() * 400);
 const DBG_PORT = 9360 + Math.floor(Math.random() * 400);
+function findPlaywrightChrome() {
+  const base = path.join(process.env.LOCALAPPDATA || '', 'ms-playwright');
+  if (!base || !fs.existsSync(base)) return null;
+  const dirs = fs.readdirSync(base);
+  for (const dir of dirs) {
+    if (dir.startsWith('chromium_headless_shell-')) {
+      const exe = path.join(base, dir, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
+      if (fs.existsSync(exe)) return exe;
+    }
+  }
+  for (const dir of dirs) {
+    if (dir.startsWith('chromium-')) {
+      const exe = path.join(base, dir, 'chrome-win64', 'chrome.exe');
+      if (fs.existsSync(exe)) return exe;
+    }
+  }
+  return null;
+}
 const BROWSER = process.env.SMOKE_BROWSER || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   '/usr/bin/google-chrome',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].find(p => fs.existsSync(p));
+].find(p => fs.existsSync(p)) || findPlaywrightChrome();
 
 if (!BROWSER) { console.error('No Edge/Chrome found'); process.exit(1); }
 fs.mkdirSync(OUT, { recursive: true });

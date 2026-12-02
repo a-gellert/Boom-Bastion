@@ -9,10 +9,12 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Push-Location $root
 try {
     $candidates = @(
+        $env:DEFOLD_HOME,
+        "D:\Programs\Defold",
         "C:\Program Files (x86)\Defold",
         "C:\Program Files\Defold",
         (Join-Path $env:LOCALAPPDATA "Defold")
-    )
+    ) | Where-Object { $_ }
     $defold = $candidates | Where-Object { Test-Path (Join-Path $_ "packages") } | Select-Object -First 1
     if (-not $defold) {
         throw "Defold not found. Install Defold 1.14+ or set the path in tools/build.ps1"

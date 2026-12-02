@@ -49,6 +49,7 @@ local Z = {
 	unit_gear = -0.704,
 	unit_eyes = -0.703,
 	balcony = -0.699,
+	unit_hp = -0.695,
 	selection = -0.56,
 	projectile = -0.55,
 	gate = -0.54,
@@ -266,7 +267,7 @@ function M.build_pools(self)
 	b.proj_slots = {}
 	b.fx = {}
 	b.dots = {}
-	for i = 1, 24 do
+	for i = 1, 36 do
 		local id = factory.create("#sprite_factory", vmath.vector3(0, 0, Z.projectile))
 		local url = url_of(id)
 		sprite.play_flipbook(url, hash("proj_bomb"))
@@ -274,7 +275,7 @@ function M.build_pools(self)
 		disable_go(id)
 		b.proj_slots[i] = { id = id, url = url, active = false }
 	end
-	for i = 1, 140 do
+	for i = 1, 180 do
 		local id = factory.create("#sprite_factory", vmath.vector3(0, 0, Z.fx))
 		local url = url_of(id)
 		sprite.play_flipbook(url, hash("fx_smoke"))
@@ -449,6 +450,7 @@ function M.apply_run(self)
 	for _, u in ipairs(b.player.units) do
 		u.max_hp = unit_hp
 		u.hp = unit_hp
+		M.update_unit_hp_bar(u)
 	end
 end
 
@@ -515,35 +517,16 @@ function M.build_castle(self, castle)
 	decor("wheel", -105, -34, Z.wheel, 58, 58, WHITE, 0)
 	decor("wheel", 105, -34, Z.wheel, 58, 58, WHITE, 0)
 
-	-- roof, tower, flag (attached to the top centre room for the collapse)
+	-- roof and flag (attached to the top centre room so they fall or break with it)
 	local top_room = castle.rooms[2] and castle.rooms[2][1]
 	local extra = top_room and top_room.decor.extra
 	local function roof_decor(anim, ox, oy, z, w, h, tint, rot)
-		local id = decor(anim, ox, oy, z, w, h, tint, rot)
+		local wx, wy = off(ox, oy)
+		local id = add_sprite(self, anim, wx, wy, z, w, h, tint, tilt_deg + (rot or 0))
 		if extra then
-			table.insert(extra, { id = id, x = 0, y = oy, z = z })
+			table.insert(extra, { id = id, x = wx, y = wy, z = z })
 		end
 		return id
-	end
-	for c = 0, constants.CASTLE_COLS - 1 do
-		local ox = (c + 0.5) * constants.CELL_W - half_w
-		roof_decor((castle.team == "player") and "brick_blue_0" or "brick_red_0",
-			ox, constants.CASTLE_ROWS * constants.CELL_H + constants.CELL_H * 0.5,
-			Z.roof, constants.CELL_W + 1, constants.CELL_H + 1, WHITE, 0)
-	end
-	for _, c in ipairs({ 0, 2, 8, 10 }) do
-		local ox = (c + 0.5) * constants.CELL_W - half_w
-		roof_decor((castle.team == "player") and "brick_blue_0" or "brick_red_0",
-			ox, (constants.CASTLE_ROWS + 1) * constants.CELL_H + constants.CELL_H * 0.5,
-			Z.roof, constants.CELL_W + 1, constants.CELL_H + 1, WHITE, 0)
-	end
-	for r = 1, 3 do
-		for c = 4, 7 do
-			local ox = (c + 0.5) * constants.CELL_W - half_w
-			roof_decor((castle.team == "player") and "brick_blue_0" or "brick_red_0",
-				ox, (constants.CASTLE_ROWS + r) * constants.CELL_H + constants.CELL_H * 0.5,
-				Z.roof, constants.CELL_W + 1, constants.CELL_H + 1, WHITE, 0)
-		end
 	end
 	roof_decor("roof_" .. ((castle.team == "player") and "blue" or "red"),
 		0, (constants.CASTLE_ROWS + 4) * constants.CELL_H + 30,
@@ -570,8 +553,14 @@ function M.build_castle(self, castle)
 		u.body_id, u.body_url = add_sprite(self, "unit_body", u.x, u.y, Z.unit_body, constants.UNIT_SIZE, constants.UNIT_SIZE, tint, tilt_deg)
 		u.gear_id, u.gear_url = add_sprite(self, "gear_" .. u.role, u.x, u.y, Z.unit_gear, constants.UNIT_SIZE, constants.UNIT_SIZE, WHITE, tilt_deg)
 		u.eyes_id, u.eyes_url = add_sprite(self, "eyes_idle", u.x, u.y + 3, Z.unit_eyes, 36, 18, WHITE, tilt_deg)
+		u.hp_bg_id, u.hp_bg_url = add_sprite(self, "ui_bar_bg", u.x, u.y + 32, Z.unit_hp, 42, 6, vmath.vector4(0.08, 0.10, 0.16, 0.88), 0)
+		u.hp_fill_id, u.hp_fill_url = add_sprite(self, "ui_bar_fill", u.x, u.y + 32, Z.unit_hp + 0.001, 38, 4, WHITE, 0)
 		u.flash = 0
 		u.eyes_timer = 0
+		u.burn_turns = 0
+		u.burn_dmg = 0
+		u.displaced = false
+		M.update_unit_hp_bar(u)
 	end
 end
 
@@ -677,6 +666,8 @@ function M.update_hud(self)
 			role = u.role,
 			label = i18n.t("unit_" .. tostring(u.role)),
 			alive = u.alive,
+			hp = u.hp,
+			max_hp = u.max_hp,
 			cooldown = u.cooldown,
 			selected = (list[selected] == u),
 		})
@@ -691,6 +682,7 @@ function M.update_hud(self)
 		hotseat = b.hotseat_mode and true or false,
 		endless = b.endless_mode and true or false,
 		wave = b.wave or 0,
+		wind = b.wind or 0,
 		selected = selected,
 		units = rows,
 		state = b.state,
@@ -740,16 +732,96 @@ function M.select_unit(self, index, silent)
 	return true
 end
 
+function M.update_unit_hp_bar(u)
+	if not u or not u.hp_bg_id or not u.hp_fill_id then return end
+	if not u.alive or u.flying then
+		disable_go(u.hp_bg_id)
+		disable_go(u.hp_fill_id)
+		return
+	end
+	enable_go(u.hp_bg_id)
+	enable_go(u.hp_fill_id)
+	local max_hp = math.max(1, u.max_hp or 100)
+	local ratio = math.max(0, math.min(1, (u.hp or 0) / max_hp))
+	local full_w = 38
+	local bw, bh = base_size("ui_bar_fill", 16, 16)
+	local w = math.max(1, full_w * ratio)
+	go.set_scale(vmath.vector3(w / bw, 4 / bh, 1), u.hp_fill_id)
+	go.set_position(vmath.vector3(u.x - (full_w - w) * 0.5, u.y + 32, Z.unit_hp + 0.001), u.hp_fill_id)
+	go.set_position(vmath.vector3(u.x, u.y + 32, Z.unit_hp), u.hp_bg_id)
+	local color
+	if ratio > 0.5 then
+		color = (u.team == "player") and vmath.vector4(0.25, 0.85, 0.45, 1) or vmath.vector4(0.96, 0.32, 0.25, 1)
+	elseif ratio > 0.25 then
+		color = vmath.vector4(0.98, 0.76, 0.22, 1)
+	else
+		color = vmath.vector4(1.0, 0.22, 0.20, 1)
+	end
+	go.set(u.hp_fill_url, "tint", color)
+end
+
+function M.heal_unit(self, unit, amount)
+	if not unit or not unit.alive then return end
+	amount = math.max(1, math.floor(amount))
+	local before = unit.hp
+	unit.hp = math.min(unit.max_hp or 100, unit.hp + amount)
+	local healed = unit.hp - before
+	if healed > 0 then
+		M.update_unit_hp_bar(unit)
+		M.spawn_fx(self, "fx_glow", unit.x, unit.y, Z.fx, 68, 68, vmath.vector4(0.35, 1.0, 0.55, 0.65), 0, 16, -0.05, 0.5, 0, 1.4, 0)
+		msg.post("/gui_hud#gui", "show_damage", { x = unit.x, y = unit.y + 34, amount = "+" .. tostring(healed), heal = true })
+		M.update_hud(self)
+	end
+end
+
+function M.engineer_repair(self, unit)
+	local b = self.battle
+	local castle = (unit.team == "enemy") and b.enemy or b.player
+	local lowest, lowest_ratio = nil, 1
+	for _, ally in ipairs(castle.units) do
+		if ally.alive and ally.hp < ally.max_hp then
+			local r = ally.hp / math.max(1, ally.max_hp)
+			if r < lowest_ratio then
+				lowest, lowest_ratio = ally, r
+			end
+		end
+	end
+	if lowest then
+		M.heal_unit(self, lowest, constants.ENGINEER_HEAL)
+	end
+	local damaged = {}
+	for _, br in ipairs(castle.bricks) do
+		if br.alive and br.hp < br.max_hp then
+			table.insert(damaged, br)
+		end
+	end
+	table.sort(damaged, function(a, c) return (a.hp / a.max_hp) < (c.hp / c.max_hp) end)
+	local repaired = 0
+	for i = 1, math.min(constants.ENGINEER_REPAIR_COUNT, #damaged) do
+		local br = damaged[i]
+		br.hp = math.min(br.max_hp, br.hp + br.max_hp * constants.ENGINEER_REPAIR_PCT)
+		M.update_brick_visual(br)
+		M.spawn_fx(self, "fx_star", br.wx, br.wy, Z.fx, 20, 20, vmath.vector4(0.45, 1.0, 0.55, 0.9), 0, 15, 0, 0.4, 0, 1.2, 0)
+		repaired = repaired + 1
+	end
+	if lowest or repaired > 0 then
+		audio.play("heal", { vary = 0.1, gain = 0.7 })
+	end
+end
+
 function M.set_unit_pose(unit, y)
-	local tilt_deg = math.deg(unit.room and 0 or 0)
 	go.set_position(vmath.vector3(unit.x, y, Z.unit_body), unit.body_id)
 	go.set_position(vmath.vector3(unit.x, y, Z.unit_gear), unit.gear_id)
 	go.set_position(vmath.vector3(unit.x, y + 3, Z.unit_eyes), unit.eyes_id)
 	go.set_position(vmath.vector3(unit.x, y - 26, Z.unit_shadow), unit.shadow_id)
+	M.update_unit_hp_bar(unit)
 end
 
-function M.damage_unit(self, unit, amount, x, y, bx, by)
+function M.damage_unit(self, unit, amount, x, y, bx, by, ignore_armor)
 	if not unit.alive then return end
+	if unit.role == "tank" and not ignore_armor then
+		amount = amount * constants.TANK_ARMOR
+	end
 	amount = math.max(1, math.floor(amount))
 	unit.hp = math.max(0, unit.hp - amount)
 	M.show_damage(self, x or unit.x, (y or unit.y) + 30, amount)
@@ -757,13 +829,17 @@ function M.damage_unit(self, unit, amount, x, y, bx, by)
 	unit.flash = 0.12
 	unit.eyes_timer = 0.35
 	sprite.play_flipbook(unit.eyes_url, hash("eyes_scared"))
+	M.update_unit_hp_bar(unit)
 	if unit.hp <= 0 then
 		M.kill_unit(self, unit)
 		if Castle.all_units_dead(self.battle.enemy) or Castle.all_units_dead(self.battle.player) then
 			self.battle.slowmo = 0.65
 		end
-	elseif bx and by and amount > 8 then
-		M.knock_unit(self, unit, bx, by, amount)
+	else
+		M.update_hud(self)
+		if bx and by and amount > 8 then
+			M.knock_unit(self, unit, bx, by, amount)
+		end
 	end
 end
 
@@ -773,11 +849,13 @@ function M.knock_unit(self, unit, bx, by, amount)
 	local d = math.sqrt(dx * dx + dy * dy) + 0.01
 	local power = math.min(560, 180 + amount * 4)
 	unit.flying = true
+	unit.displaced = true
 	unit.fvx = (dx / d) * power * 0.75
 	unit.fvy = math.abs(dy / d) * power * 0.45 + 220
 	unit.fspin = ((dx >= 0) and 1 or -1) * (220 + math.random() * 180)
 	unit.frot = 0
 	disable_go(unit.shadow_id)
+	M.update_unit_hp_bar(unit)
 	M.spawn_fx(self, "fx_dust", unit.x, unit.y, Z.fx, 46, 32,
 		vmath.vector4(1, 1, 1, 0.55), 0, 30, -0.1, 0.55, 0, 2, 0.3)
 	audio.play("whoosh", { vary = 0.15, gain = 0.6 })
@@ -787,14 +865,18 @@ function M.kill_unit(self, unit)
 	if not unit.alive then return end
 	unit.alive = false
 	unit.cooldown = 0
+	unit.burn_turns = 0
 	sprite.play_flipbook(unit.eyes_url, hash("eyes_dead"))
 	go.set(unit.body_url, "tint", DEAD_TINT)
 	go.set(unit.gear_url, "tint", DEAD_TINT)
 	disable_go(unit.shadow_id)
+	M.update_unit_hp_bar(unit)
 	M.poof(self, unit.x, unit.y + 10, 60)
 	audio.play("hurt", { gain = 0.9, speed = 0.8 })
 	local b = self.battle
-	if b.player.units[b.selected] == unit then
+	local is_selected = (b.active_side == "enemy") and (b.enemy.units[b.selected_enemy] == unit)
+		or (b.active_side ~= "enemy" and b.player.units[b.selected] == unit)
+	if is_selected then
 		M.select_unit(self, 1, true)
 	end
 	M.update_hud(self)
@@ -815,8 +897,8 @@ function M.update_gates(self, dt)
 end
 
 function M.apply_gate(self, p, g)
+	p.gate_hit[g.id] = true
 	if g.type == "x2" or g.type == "x3" then
-		p.gate_hit[g.id] = true
 		local x2x3 = p.team == "player" and self.battle.run and self.battle.run.x2x3
 		local n = (g.type == "x3" or (g.type == "x2" and x2x3)) and 3 or 2
 		local base = math.atan2(p.vy, p.vx)
@@ -830,10 +912,9 @@ function M.apply_gate(self, p, g)
 				gravity = p.gravity, blast = p.blast, wall = p.wall, unit = p.unit_damage,
 				pierce = p.pierce, anim = p.anim, team = p.team, owner = p.owner,
 				gate_hit = p.gate_hit, radius = p.radius, heavy = p.heavy, scale = p.scale,
+				fire = p.fire,
 			})
 		end
-		M.spawn_fx(self, "fx_star", g.x, g.y, Z.fx, 34, 34, WHITE, 0, 0, 0, 0.35, 0, 1, 0)
-		audio.play("pop", { speed = 1.4, vary = 0.1 })
 	elseif g.type == "fire" then
 		p.fire = true
 		go.set(p.slot.url, "tint", vmath.vector4(1, 0.55, 0.2, 1))
@@ -850,6 +931,8 @@ function M.apply_gate(self, p, g)
 		p.vx = p.vx * 1.4
 		p.vy = p.vy * 1.4
 	end
+	M.spawn_fx(self, "fx_star", g.x, g.y, Z.fx, 34, 34, WHITE, 0, 0, 0, 0.35, 0, 1, 0)
+	audio.play("pop", { speed = 1.4, vary = 0.1 })
 end
 
 -- ------------------------------------------------------------------ projectiles
@@ -868,6 +951,8 @@ function M.spawn_projectile(self, opts)
 	if opts.crit then
 		p_scale = p_scale * 1.15
 		go.set(slot.url, "tint", vmath.vector4(1.25, 1.0, 0.55, 1))
+	elseif opts.fire then
+		go.set(slot.url, "tint", vmath.vector4(1, 0.55, 0.2, 1))
 	end
 	go.set_scale(vmath.vector3(p_scale, p_scale, 1), slot.id)
 	go.set_position(vmath.vector3(opts.x, opts.y, Z.projectile), slot.id)
@@ -937,9 +1022,13 @@ function M.fire_projectiles(self, unit, vx, vy)
 			team = unit.team,
 			owner = unit,
 			heavy = role.heavy,
+			fire = role.fire,
 			radius = radius,
 			crit = crit,
 		})
+	end
+	if unit.role == "engineer" then
+		M.engineer_repair(self, unit)
 	end
 	audio.play("whoosh", { vary = 0.08 })
 end
@@ -1092,10 +1181,13 @@ function M.detonate(self, p, x, y, brick, unit)
 	camera.shake(math.min(22, p.blast * 0.32), 0.4)
 	camera.punch_zoom(0.035)
 	self.battle.hitstop = math.max(self.battle.hitstop, 0.07)
-	M.spawn_fx(self, "fx_burst", x, y, Z.fx, p.blast * 1.9, p.blast * 1.9, WHITE, 0, 0, 0, 0.34, 0, 1.7, 0)
-	M.spawn_fx(self, "fx_ring", x, y, Z.fx + 0.001, p.blast * 1.5, p.blast * 1.5, vmath.vector4(1, 0.9, 0.7, 0.85), 0, 0, 0, 0.32, 0, 2.4, 0)
+	M.spawn_fx(self, "fx_burst", x, y, Z.fx, p.blast * 1.9, p.blast * 1.9,
+		p.fire and vmath.vector4(1, 0.55, 0.2, 1) or WHITE, 0, 0, 0, 0.34, 0, 1.7, 0)
+	M.spawn_fx(self, "fx_ring", x, y, Z.fx + 0.001, p.blast * 1.5, p.blast * 1.5,
+		p.fire and vmath.vector4(1, 0.45, 0.15, 0.9) or vmath.vector4(1, 0.9, 0.7, 0.85), 0, 0, 0, 0.32, 0, 2.4, 0)
 	M.spawn_fx(self, "fx_ring", x, y, Z.fx + 0.002, p.blast * 2.2, p.blast * 2.2, vmath.vector4(1, 1, 1, 0.55), 0, 0, 0, 0.45, 0, 3.8, 0)
-	M.spawn_fx(self, "fx_glow", x, y, Z.fx + 0.003, p.blast * 2.6, p.blast * 2.6, vmath.vector4(1, 0.95, 0.75, 0.55), 0, 0, 0, 0.24, 0, 2.2, 0)
+	M.spawn_fx(self, "fx_glow", x, y, Z.fx + 0.003, p.blast * 2.6, p.blast * 2.6,
+		p.fire and vmath.vector4(1, 0.5, 0.15, 0.7) or vmath.vector4(1, 0.95, 0.75, 0.55), 0, 0, 0, 0.24, 0, 2.2, 0)
 	for i = 1, 5 do
 		M.spawn_fx(self, "fx_smoke", x + (math.random() - 0.5) * 46, y + (math.random() - 0.5) * 34,
 			Z.fx, 40 + math.random() * 30, 40 + math.random() * 30,
@@ -1106,15 +1198,18 @@ function M.detonate(self, p, x, y, brick, unit)
 		M.spawn_fx(self, "fx_dust", x, constants.GROUND_Y + 8, Z.fx, 120, 46,
 			vmath.vector4(1, 1, 1, 0.6), 0, 40, -0.1, 0.9, 0, 2.4, 0.4)
 	end
-	for i = 1, 6 do
-		M.spawn_fx(self, "fx_spark", x, y, Z.fx, 12 + math.random() * 8, 12 + math.random() * 8, WHITE,
+	local spark_count = p.fire and 10 or 6
+	local spark_tint = p.fire and vmath.vector4(1, 0.5, 0.15, 1) or WHITE
+	for i = 1, spark_count do
+		M.spawn_fx(self, "fx_spark", x, y, Z.fx, 12 + math.random() * 8, 12 + math.random() * 8, spark_tint,
 			(math.random() - 0.5) * 420, (math.random() - 0.5) * 380, 0.9, 0.4, 0, 1, 0)
 	end
 
 	-- brick damage on both castles (self-damage included)
+	local wood_mult = p.fire and constants.FIRE_WOOD_MULT or 1
 	local destroyed = {}
 	for _, castle in ipairs({ self.battle.player, self.battle.enemy }) do
-		local list = wall.blast(castle, x, y, p.blast, p.wall, p.pierce > 0)
+		local list = wall.blast(castle, x, y, p.blast, p.wall, p.pierce > 0, wood_mult)
 		for _, b in ipairs(list) do table.insert(destroyed, b) end
 	end
 	for _, b in ipairs(destroyed) do
@@ -1154,6 +1249,10 @@ function M.detonate(self, p, x, y, brick, unit)
 	-- unit damage
 	if unit then
 		M.damage_unit(self, unit, p.unit_damage, x, y, x, y)
+		if p.fire and unit.alive then
+			unit.burn_turns = constants.BURN_TURNS
+			unit.burn_dmg = constants.BURN_DAMAGE
+		end
 	end
 	for _, castle in ipairs({ self.battle.player, self.battle.enemy }) do
 		for _, u in ipairs(castle.units) do
@@ -1165,6 +1264,10 @@ function M.detonate(self, p, x, y, brick, unit)
 					local dmg = p.unit_damage * wall.falloff(dist, reach)
 					if dmg > 2 then
 						M.damage_unit(self, u, dmg, u.x, u.y, x, y)
+						if p.fire and u.alive then
+							u.burn_turns = constants.BURN_TURNS
+							u.burn_dmg = constants.BURN_DAMAGE
+						end
 					end
 				end
 			end
@@ -1216,6 +1319,25 @@ function M.drop_brick(self, brick, vx, vy)
 		1, 0.1, true)
 end
 
+function M.cleanup_empty_rooms(self)
+	local b = self.battle
+	for _, castle in ipairs({ b.player, b.enemy }) do
+		for rr = 0, 2 do
+			for cc = 0, 2 do
+				local room = castle.rooms[rr] and castle.rooms[rr][cc]
+				if room and room.decor and not room.decor.cleared and Castle.alive_count(room) == 0 then
+					room.decor.cleared = true
+					if room.decor.opening then disable_go(room.decor.opening) end
+					if room.decor.balcony then disable_go(room.decor.balcony) end
+					for _, ex in ipairs(room.decor.extra or {}) do
+						disable_go(ex.id)
+					end
+				end
+			end
+		end
+	end
+end
+
 function M.apply_structural_falls(self)
 	local b = self.battle
 	local total = 0
@@ -1226,6 +1348,7 @@ function M.apply_structural_falls(self)
 			total = total + 1
 		end
 	end
+	M.cleanup_empty_rooms(self)
 	if total > 0 then
 		camera.shake(math.min(16, 6 + total), 0.32)
 		b.hitstop = math.max(b.hitstop, 0.02)
@@ -1560,11 +1683,13 @@ function M.on_input(self, action_id, action)
 		msg.post("/gui_hud#gui", b.hud_hidden and "disable" or "enable")
 		return true
 	end
-	if b.paused or b.state == "over" then return false end
-	if action_id == hash("unit_1") and action.pressed then begin_gameplay(self) M.select_unit(self, 1) return true end
-	if action_id == hash("unit_2") and action.pressed then begin_gameplay(self) M.select_unit(self, 2) return true end
-	if action_id == hash("unit_3") and action.pressed then begin_gameplay(self) M.select_unit(self, 3) return true end
-	if action_id == hash("unit_4") and action.pressed then begin_gameplay(self) M.select_unit(self, 4) return true end
+	if b.paused or b.state == "over" or b.state == "perk" then return false end
+	if b.state == "aim" then
+		if action_id == hash("unit_1") and action.pressed then begin_gameplay(self) M.select_unit(self, 1) return true end
+		if action_id == hash("unit_2") and action.pressed then begin_gameplay(self) M.select_unit(self, 2) return true end
+		if action_id == hash("unit_3") and action.pressed then begin_gameplay(self) M.select_unit(self, 3) return true end
+		if action_id == hash("unit_4") and action.pressed then begin_gameplay(self) M.select_unit(self, 4) return true end
+	end
 	if IS_DEBUG and action_id == hash("debug_b") and action.pressed then
 		for _, u in ipairs(b.enemy.units) do M.kill_unit(self, u) end
 		M.finish(self, true)
@@ -1622,14 +1747,19 @@ end
 
 -- ------------------------------------------------------------------ collapse
 function M.start_room_fall(self, room, dy)
-	local fall = { room = room, t = 0, dur = 0.34, dy = dy, bricks = {}, unit = nil }
+	local fall = { room = room, t = 0, dur = 0.34, dy = dy, bricks = {}, unit = nil, extra = {} }
 	for _, brick in ipairs(room.bricks) do
 		if brick.alive then
 			table.insert(fall.bricks, { brick = brick, from_y = brick.wy - dy })
 		end
 	end
-	if room.unit then
+	if room.unit and not room.unit.flying and not room.unit.displaced then
 		fall.unit = { unit = room.unit, from_y = room.unit.y - dy }
+	end
+	for _, ex in ipairs((room.decor and room.decor.extra) or {}) do
+		local from_y = ex.y
+		ex.y = ex.y + dy
+		table.insert(fall.extra, { item = ex, from_y = from_y, to_y = ex.y })
 	end
 	fall.opening_from = room.uy - dy
 	fall.balcony_from = (room.decor.balcony_y or room.uy) - dy
@@ -1652,6 +1782,10 @@ function M.update_falls(self, dt)
 		if f.unit then
 			M.place_unit_at(f.unit.unit, f.unit.from_y + (f.unit.unit.y - f.unit.from_y) * e)
 		end
+		for _, ex in ipairs(f.extra or {}) do
+			local y = ex.from_y + (ex.to_y - ex.from_y) * e
+			go.set_position(vmath.vector3(ex.item.x, y, ex.item.z), ex.item.id)
+		end
 		local room = f.room
 		go.set_position(vmath.vector3(room.ux, f.opening_from + (room.uy - f.opening_from) * e, Z.opening), room.decor.opening)
 		go.set_position(vmath.vector3(room.ux, f.balcony_from + ((room.decor.balcony_y or room.uy) - f.balcony_from) * e, Z.balcony), room.decor.balcony)
@@ -1660,10 +1794,13 @@ function M.update_falls(self, dt)
 				go.set_position(vmath.vector3(item.brick.wx, item.brick.wy, item.brick.z or Z.brick), item.brick.id)
 			end
 			if f.unit then M.place_unit_at(f.unit.unit, f.unit.unit.y) end
+			for _, ex in ipairs(f.extra or {}) do
+				go.set_position(vmath.vector3(ex.item.x, ex.to_y, ex.item.z), ex.item.id)
+			end
 			-- landing impact: dust, shards, shake
 			M.spawn_fx(self, "fx_dust", room.ux, room.uy - 40, Z.fx, 120, 48,
 				vmath.vector4(1, 1, 1, 0.7), 0, 44, -0.1, 0.9, 0, 2.4, 0.5)
-			for i = 1, 5 do
+			for j = 1, 5 do
 				M.spawn_fx(self, "fx_shard_stone",
 					room.ux + (math.random() - 0.5) * 100,
 					room.uy - 30,
@@ -1685,6 +1822,7 @@ function M.place_unit_at(unit, y)
 	go.set_position(vmath.vector3(unit.x, y, Z.unit_gear), unit.gear_id)
 	go.set_position(vmath.vector3(unit.x, y + 3, Z.unit_eyes), unit.eyes_id)
 	go.set_position(vmath.vector3(unit.x, y - 26, Z.unit_shadow), unit.shadow_id)
+	M.update_unit_hp_bar(unit)
 end
 
 function M.update_flying_units(self, dt)
@@ -1719,6 +1857,7 @@ function M.update_flying_units(self, dt)
 					go.set_rotation(upright, u.eyes_id)
 					go.set_position(vmath.vector3(u.x, u.y - 26, Z.unit_shadow), u.shadow_id)
 					enable_go(u.shadow_id)
+					M.update_unit_hp_bar(u)
 					M.spawn_fx(self, "fx_dust", u.x, u.y - 20, Z.fx, 54, 30,
 						vmath.vector4(1, 1, 1, 0.55), 0, 30, -0.1, 0.55, 0, 2, 0.3)
 					camera.shake(7, 0.25)
@@ -1752,16 +1891,19 @@ function M.collapse(self)
 					if f.below.decor then
 						if f.below.decor.opening then disable_go(f.below.decor.opening) end
 						if f.below.decor.balcony then disable_go(f.below.decor.balcony) end
+						for _, ex in ipairs(f.below.decor.extra or {}) do
+							disable_go(ex.id)
+						end
 					end
 					if f.below.unit and f.below.unit.alive then
-						M.damage_unit(self, f.below.unit, 999, f.below.ux, f.below.uy)
+						M.damage_unit(self, f.below.unit, 999, f.below.ux, f.below.uy, nil, nil, true)
 					end
 				end
 
 				-- crush damage on the falling room
-				if room.unit and room.unit.alive then
+				if room.unit and room.unit.alive and not room.unit.displaced then
 					local crush = ((castle.team == "enemy") and b.run and b.run.crush) or 1
-					M.damage_unit(self, room.unit, constants.CRUSH_DAMAGE * drop * crush, room.ux, room.uy)
+					M.damage_unit(self, room.unit, constants.CRUSH_DAMAGE * drop * crush, room.ux, room.uy, nil, nil, true)
 				end
 				for _, brick in ipairs(room.bricks) do
 					if brick.alive then
@@ -1787,7 +1929,7 @@ function M.collapse(self)
 						end
 					end
 				end
-				Castle.shift_room(room, dy)
+				Castle.shift_room(room, dy, drop)
 				if room.decor.balcony_y then room.decor.balcony_y = room.decor.balcony_y + dy end
 				M.start_room_fall(self, room, dy)
 				M.spawn_fx(self, "fx_dust", room.ux, room.uy - 30, Z.fx, 100, 46,
@@ -1799,6 +1941,7 @@ function M.collapse(self)
 		end
 		if not any then break end
 	end
+	M.apply_structural_falls(self)
 end
 
 -- ------------------------------------------------------------------ state
@@ -1844,12 +1987,25 @@ function M.first_ready(self)
 	return M.first_ready_for(self.battle.player.units)
 end
 
+local function tick_burn(self, castle)
+	for _, u in ipairs(castle.units) do
+		if u.alive and (u.burn_turns or 0) > 0 then
+			u.burn_turns = u.burn_turns - 1
+			M.spawn_fx(self, "fx_burst", u.x, u.y + 6, Z.fx, 44, 44,
+				vmath.vector4(1, 0.5, 0.15, 0.9), 0, 20, 0, 0.3, 0, 1.3, 0)
+			M.damage_unit(self, u, u.burn_dmg or constants.BURN_DAMAGE, u.x, u.y, nil, nil, true)
+		end
+	end
+end
+
 function M.start_player_turn(self)
 	local b = self.battle
 	b.player_turns = (b.player_turns or 0) + 1
 	for _, u in ipairs(b.player.units) do
 		if u.cooldown > 0 then u.cooldown = u.cooldown - 1 end
 	end
+	tick_burn(self, b.player)
+	if M.check_win(self) then return end
 	b.state = "aim"
 	b.turn = "player"
 	b.active_side = "player"
@@ -1867,6 +2023,8 @@ function M.start_enemy_turn(self)
 	local b = self.battle
 	camera.set_zoom(1.0)
 	M.hide_aim_line(self)
+	tick_burn(self, b.enemy)
+	if M.check_win(self) then return end
 	if b.hotseat_mode then
 		for _, u in ipairs(b.enemy.units) do
 			if u.cooldown > 0 then u.cooldown = u.cooldown - 1 end
@@ -1876,7 +2034,7 @@ function M.start_enemy_turn(self)
 		b.active_side = "enemy"
 		local idx = M.first_ready_for(b.enemy.units)
 		if not idx then
-			M.finish(self, false)
+			M.finish(self, true)
 			return
 		end
 		b.selected_enemy = idx
@@ -1953,7 +2111,7 @@ function M.finish(self, win)
 			progress.set_campaign_complete(true)
 		end
 		if not b.hotseat_mode and (b.endless_mode or (b.level and level_id < levels_db.count())) then
-			local offers = perks_db.random_three()
+			local offers = perks_db.random_three(b.run)
 			b.perk_offers = offers
 			b.state = "perk"
 			local payload = {}
@@ -2209,6 +2367,10 @@ function M.on_message(self, message_id, message, sender)
 		M.run_with_ad(self, function() M.start_battle(self, target) end)
 	elseif message_id == hash("start_level") then
 		local target = math.max(1, math.min(levels_db.count(), tonumber(message.level) or 1))
+		if b.endless_mode or b.hotseat_mode then
+			b.run = b.campaign_run or perks_db.from_ids(progress.run_perks())
+			b.campaign_run = nil
+		end
 		b.endless_mode = false
 		b.hotseat_mode = false
 		b.wave = 0

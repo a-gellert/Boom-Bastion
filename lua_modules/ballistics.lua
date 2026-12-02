@@ -11,11 +11,16 @@ end
 
 -- Low-arc launch velocity that hits (x1, y1) from (x0, y0) at a fixed speed.
 function M.solve_velocity(x0, y0, x1, y1, speed, gravity)
-	local dx = x1 - x0
+	local rdx = x1 - x0
 	local dy = y1 - y0
-	local sign = (dx >= 0) and 1 or -1
-	dx = math.abs(dx)
-	if dx < 4 or gravity <= 0 then
+	local sign = (rdx >= 0) and 1 or -1
+	if gravity <= 0 then
+		local dist = math.sqrt(rdx * rdx + dy * dy)
+		if dist < 1 then return sign * speed, 0 end
+		return (rdx / dist) * speed, (dy / dist) * speed
+	end
+	local dx = math.abs(rdx)
+	if dx < 4 then
 		return sign * speed, 0
 	end
 	local v2 = speed * speed
