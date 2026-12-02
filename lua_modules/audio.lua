@@ -43,6 +43,7 @@ local music_paused = false
 local initialized = false
 local game_loaded = false
 local pending_music = nil
+local focus_listener = nil
 
 local function apply_gains()
 	local muted = ad_muted or focus_muted
@@ -61,12 +62,18 @@ function M.init()
 			if event == window.WINDOW_EVENT_FOCUS_LOST then
 				focus_muted = true
 				apply_gains()
+				if focus_listener then focus_listener(false) end
 			elseif event == window.WINDOW_EVENT_FOCUS_GAINED then
 				focus_muted = false
 				apply_gains()
+				if focus_listener then focus_listener(true) end
 			end
 		end)
 	end
+end
+
+function M.set_focus_listener(fn)
+	focus_listener = fn
 end
 
 function M.set_volume(kind, v)

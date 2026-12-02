@@ -1,10 +1,11 @@
 -- gui/hud/hud.gui_script
--- Battle HUD: turn banner, unit buttons, damage numbers, perks, meta and pause/result.
+-- Battle HUD: turn banner, unit buttons, damage numbers, perks, levels, meta and pause.
 
 local i18n = require("lua_modules.i18n")
 local audio = require("lua_modules.audio")
 local camera = require("lua_modules.camera_controller")
 local progress = require("lua_modules.progress")
+local poki = require("lua_modules.poki")
 
 local WHITE = vmath.vector4(1, 1, 1, 1)
 local GOLD = vmath.vector4(0.98, 0.76, 0.22, 1)
@@ -12,10 +13,12 @@ local CREAM = vmath.vector4(0.98, 0.94, 0.85, 1)
 local SOFT = vmath.vector4(0.90, 0.94, 1.0, 0.95)
 local DIM = vmath.vector4(0.03, 0.05, 0.10, 0.66)
 local DARK = vmath.vector4(0.12, 0.16, 0.24, 1)
+local MUTED = vmath.vector4(0.55, 0.60, 0.70, 0.75)
+local LOCKED = vmath.vector4(0.55, 0.60, 0.70, 0.38)
 
 local UNIT_SLOTS = { "bombardier", "triplet", "driller", "sniper" }
-local UNIT_LABELS = { "BOMB", "TRIPLE", "DRILL", "SNIPER" }
 local META_KEYS = { "fortify", "power", "vitality" }
+local LEVELS_PER_ROW = 6
 
 local function box(x, y, w, h, color, image)
 	local node = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
@@ -51,10 +54,11 @@ local function set_enabled_all(nodes, enabled)
 	end
 end
 
-local function star_row(y, size, gap)
+local function star_row(y, size, gap, x)
+	x = x or 640
 	local nodes = {}
 	for i = 1, 3 do
-		local n = icon("ui_star", 640 + (i - 2) * gap, y, size, size)
+		local n = icon("ui_star", x + (i - 2) * gap, y, size, size)
 		gui.set_enabled(n, false)
 		nodes[i] = n
 	end
@@ -71,6 +75,12 @@ local function set_stars(nodes, count)
 	end
 end
 
+local function version_string()
+	local ok, v = pcall(sys.get_config_string, "project.version")
+	if ok and type(v) == "string" and v ~= "" then return v end
+	return "1.0.0"
+end
+
 local function refresh_settings(self)
 	if not self.sfx_txt then return end
 	local sfx = progress.setting("sfx") == 1
@@ -81,40 +91,42 @@ local function refresh_settings(self)
 	gui.set_color(self.music_txt, music and WHITE or SOFT)
 end
 
+local function level_unlocked(id)
+	return progress.campaign_complete() or id <= progress.best_level()
+end
+
 -- ------------------------------------------------------------------ init
 function init(self)
 	msg.post(".", "acquire_input_focus")
-	i18n.detect_language()
 	progress.load()
 	self.paused = false
 	self.result_open = false
 	self.perks_open = false
 	self.meta_open = false
+	self.levels_open = false
+	self.credits_open = false
+	self.confirm_2p = false
 	self.can_select = false
 	self.hotseat = false
 	self.side = "player"
 	self.banner_seq = 0
 	self.gold = progress.gold()
+	self.current_level = 1
+	self.last_state = "aim"
+	self.last_units = {}
+	self.version = version_string()
+	self.hand_on = false
+	self.hand_t = 0
 
-	-- coins / level / 2P / pause
-	local pill = icon("ui_pill", 100, 686, 132, 46)
-	slice9(pill, 14)
-	icon("ui_coin", 52, 686, 30, 30)
+	-- coins / pause
+	self.coin_pill = icon("ui_pill", 100, 686, 132, 46)
+	slice9(self.coin_pill, 14)
+	self.coin_icon = icon("ui_coin", 52, 686, 30, 30)
 	self.coins = label("body", tostring(self.gold), 108, 686, CREAM)
 
-	self.level_label = label("body", "", 320, 686, CREAM, 0.68)
-
-	self.p2_btn = icon("ui_pill", 1150, 686, 82, 46)
-	slice9(self.p2_btn, 14)
-	label("body", "2P", 1150, 686, CREAM)
-
-	self.pause_btn = icon("ui_btn_dark", 1232, 686, 60, 60)
+	self.pause_btn = icon("ui_btn_dark", 1230, 686, 86, 86)
 	slice9(self.pause_btn, 14)
-	icon("ui_pause", 1232, 686, 30, 30)
-
-	-- keep names
-	self.keep_blue = label("label", i18n.t("keep_blue"), 176, 660, CREAM, 0.62)
-	self.keep_red = label("label", i18n.t("keep_red"), 1104, 660, CREAM, 0.62)
+	self.pause_icon = icon("ui_pause", 1230, 686, 40, 40)
 
 	-- turn banner
 	self.banner = icon("ui_pill", 640, 686, 390, 58)
@@ -123,7 +135,17 @@ function init(self)
 	gui.set_enabled(self.banner, false)
 	gui.set_enabled(self.banner_text, false)
 
+	self.hotseat_badge = icon("ui_pill", 640, 646, 120, 38)
+	slice9(self.hotseat_badge, 12)
+	self.hotseat_txt = label("label", "2P", 640, 646, GOLD, 0.56)
+	gui.set_enabled(self.hotseat_badge, false)
+	gui.set_enabled(self.hotseat_txt, false)
+
 	self.hint = label("body", i18n.t("hint_aim"), 640, 128, SOFT)
+
+	-- tutorial hand (first launch only)
+	self.tutorial_hand = icon("fx_hand", 0, 0, 52, 62)
+	gui.set_enabled(self.tutorial_hand, false)
 
 	-- unit buttons
 	self.unit_bg = {}
@@ -135,7 +157,7 @@ function init(self)
 		local bg = icon("ui_btn_dark", x, 64, 88, 88)
 		slice9(bg, 14)
 		local portrait = icon("portrait_" .. unit, x, 66, 68, 68)
-		local txt = label("body", UNIT_LABELS[i], x, 18, WHITE, 0.56)
+		local txt = label("body", i18n.t("unit_" .. unit), x, 18, WHITE, 0.56)
 		self.unit_bg[i] = bg
 		self.unit_portrait[i] = portrait
 		self.unit_labels[i] = txt
@@ -160,152 +182,413 @@ function init(self)
 		self.words[i] = n
 	end
 
-	-- pause overlay: upgrades + sound settings
+	-- ---------------------------------------------------------- pause
 	local pause_dim = box(640, 360, 1280, 720, DIM)
-	local pause_title = label("title", i18n.t("paused"), 640, 470, WHITE)
-	local pause_hint = label("label", i18n.t("resume_hint"), 640, 412, GOLD)
-	self.pause_meta_btn = icon("ui_btn_gold", 640, 330, 300, 70)
+	local pause_panel = icon("ui_panel", 640, 360, 760, 660)
+	slice9(pause_panel, 18)
+	self.pause_title = label("title", i18n.t("paused"), 640, 625, WHITE)
+	self.resume_btn = icon("ui_btn_gold", 640, 540, 360, 80)
+	slice9(self.resume_btn, 14)
+	self.resume_txt = label("label", i18n.t("resume"), 640, 540, WHITE, 0.86)
+	self.levels_btn = icon("ui_btn_dark", 640, 455, 300, 60)
+	slice9(self.levels_btn, 14)
+	self.levels_txt = label("label", i18n.t("levels"), 640, 455, WHITE, 0.72)
+	self.pause_meta_btn = icon("ui_btn_dark", 640, 385, 300, 60)
 	slice9(self.pause_meta_btn, 14)
-	local pause_meta_txt = label("label", i18n.t("meta_title"), 640, 330, WHITE, 0.8)
-	self.sfx_btn = icon("ui_btn_dark", 460, 240, 270, 64)
+	self.pause_meta_txt = label("label", i18n.t("meta_title"), 640, 385, WHITE, 0.72)
+	self.sfx_btn = icon("ui_btn_dark", 460, 310, 270, 56)
 	slice9(self.sfx_btn, 14)
-	self.music_btn = icon("ui_btn_dark", 820, 240, 270, 64)
+	self.music_btn = icon("ui_btn_dark", 820, 310, 270, 56)
 	slice9(self.music_btn, 14)
-	self.sfx_txt = label("label", "", 460, 240, WHITE, 0.7)
-	self.music_txt = label("label", "", 820, 240, WHITE, 0.7)
+	self.sfx_txt = label("label", "", 460, 310, WHITE, 0.66)
+	self.music_txt = label("label", "", 820, 310, WHITE, 0.66)
+	self.language_btn = icon("ui_btn_dark", 640, 240, 300, 54)
+	slice9(self.language_btn, 14)
+	self.language_txt = label("label", "", 640, 240, WHITE, 0.62)
+	self.p2_btn = icon("ui_btn_dark", 640, 175, 300, 54)
+	slice9(self.p2_btn, 14)
+	self.p2_txt = label("label", i18n.t("two_players"), 640, 175, WHITE, 0.64)
+	self.credits_btn = icon("ui_btn_dark", 640, 110, 220, 44)
+	slice9(self.credits_btn, 14)
+	self.credits_txt = label("label", i18n.t("credits"), 640, 110, SOFT, 0.56)
+	self.pause_hint = label("body", i18n.t("resume_hint"), 640, 75, MUTED, 0.46)
 	refresh_settings(self)
 	self.pause_nodes = {
-		pause_dim, pause_title, pause_hint, self.pause_meta_btn, pause_meta_txt,
+		pause_dim, pause_panel, self.pause_title,
+		self.resume_btn, self.resume_txt,
+		self.levels_btn, self.levels_txt,
+		self.pause_meta_btn, self.pause_meta_txt,
 		self.sfx_btn, self.music_btn, self.sfx_txt, self.music_txt,
+		self.language_btn, self.language_txt,
+		self.p2_btn, self.p2_txt,
+		self.credits_btn, self.credits_txt,
+		self.pause_hint,
 	}
 	set_enabled_all(self.pause_nodes, false)
 
-	-- result overlay
+	-- ---------------------------------------------------------- result
 	local res_dim = box(640, 360, 1280, 720, DIM)
-	self.result_title = label("title", "", 640, 496, GOLD)
-	self.result_gain = label("label", "", 640, 452, GOLD, 0.58)
-	self.result_stars = star_row(410, 44, 54)
-	self.retry_btn = icon("ui_btn_gold", 640, 315, 320, 90)
+	self.result_title = label("title", "", 640, 520, GOLD)
+	self.result_gain = label("label", "", 640, 470, GOLD, 0.58)
+	self.result_stars = star_row(430, 44, 54)
+	self.retry_btn = icon("ui_btn_gold", 640, 340, 340, 82)
 	slice9(self.retry_btn, 14)
-	self.result_btn_text = label("label", i18n.t("retry"), 640, 315, WHITE, 0.9)
-	self.result_meta_btn = icon("ui_btn_dark", 640, 215, 240, 66)
+	self.result_btn_text = label("label", i18n.t("retry"), 640, 340, WHITE, 0.9)
+	self.result_levels_btn = icon("ui_btn_dark", 640, 250, 260, 58)
+	slice9(self.result_levels_btn, 14)
+	self.result_levels_txt = label("label", i18n.t("levels"), 640, 250, WHITE, 0.68)
+	self.result_meta_btn = icon("ui_btn_dark", 640, 180, 260, 58)
 	slice9(self.result_meta_btn, 14)
-	local result_meta_txt = label("label", i18n.t("meta_title"), 640, 215, WHITE, 0.78)
-	self.endless_btn = icon("ui_btn_dark", 640, 140, 420, 60)
+	self.result_meta_txt = label("label", i18n.t("meta_title"), 640, 180, WHITE, 0.68)
+	self.endless_btn = icon("ui_btn_dark", 640, 100, 420, 56)
 	slice9(self.endless_btn, 14)
-	self.endless_txt = label("label", i18n.t("endless"), 640, 140, WHITE, 0.62)
+	self.endless_txt = label("label", i18n.t("endless"), 640, 100, WHITE, 0.62)
 	self.result_nodes = {
 		res_dim, self.result_title, self.result_gain,
 		self.result_stars[1], self.result_stars[2], self.result_stars[3],
-		self.retry_btn, self.result_btn_text, self.result_meta_btn, result_meta_txt,
+		self.retry_btn, self.result_btn_text,
+		self.result_levels_btn, self.result_levels_txt,
+		self.result_meta_btn, self.result_meta_txt,
 		self.endless_btn, self.endless_txt,
 	}
 	set_enabled_all(self.result_nodes, false)
 	self.result_win = false
+	self.result_msg = nil
 
 	-- floating gold gain above the coin pill
 	self.gain_float = label("label", "", 120, 706, GOLD, 0.52)
 	gui.set_enabled(self.gain_float, false)
 
-	-- perk cards
+	-- ---------------------------------------------------------- perks
 	local perk_dim = box(640, 360, 1280, 720, DIM)
-	self.perk_title = label("title", i18n.t("perks_title"), 640, 632, GOLD)
-	self.perk_stars = star_row(580, 40, 50)
-	self.perk_gain = label("label", "", 640, 538, GOLD, 0.58)
+	self.perk_title = label("title", i18n.t("perks_title"), 640, 640, GOLD)
+	self.perk_stars = star_row(590, 40, 50)
+	self.perk_gain = label("label", "", 640, 545, GOLD, 0.58)
 	self.perk_cards = {}
 	self.perk_card_bg = {}
+	self.perk_card_header = {}
 	self.perk_card_name = {}
+	self.perk_card_icon = {}
 	self.perk_card_desc = {}
+	self.perk_card_pick = {}
 	local card_nodes = { perk_dim, self.perk_title, self.perk_gain, self.perk_stars[1], self.perk_stars[2], self.perk_stars[3] }
 	for i = 1, 3 do
-		local x = 380 + (i - 1) * 260
-		local bg = icon("ui_card", x, 340, 240, 330)
-		local name = label("label", "", x, 462, WHITE, 0.5)
+		local x = 370 + (i - 1) * 270
+		local bg = icon("ui_card", x, 340, 250, 350)
+		local header = icon("ui_pill", x, 470, 220, 62)
+		slice9(header, 14)
+		gui.set_color(header, DARK)
+		local name = label("label", "", x, 470, WHITE, 0.5)
 		gui.set_line_break(name, true)
-		gui.set_size(name, vmath.vector3(210, 84, 0))
-		local desc = label("body", "", x, 340, CREAM, 0.58)
+		gui.set_size(name, vmath.vector3(210, 64, 0))
+		local icon_bg = icon("ui_pill", x, 390, 108, 108)
+		slice9(icon_bg, 18)
+		gui.set_color(icon_bg, DARK)
+		local perk_icon = icon("ui_star", x, 390, 82, 82)
+		local desc = label("body", "", x, 305, CREAM, 0.66)
 		gui.set_line_break(desc, true)
-		gui.set_size(desc, vmath.vector3(200, 190, 0))
+		gui.set_size(desc, vmath.vector3(210, 142, 0))
+		local pick = label("label", i18n.t("tap_pick"), x, 205, SOFT, 0.54)
 		self.perk_card_bg[i] = bg
+		self.perk_card_header[i] = header
 		self.perk_card_name[i] = name
+		self.perk_card_icon[i] = perk_icon
 		self.perk_card_desc[i] = desc
-		table.insert(card_nodes, bg)
-		table.insert(card_nodes, name)
-		table.insert(card_nodes, desc)
+		self.perk_card_pick[i] = pick
+		for _, n in ipairs({ bg, header, name, icon_bg, perk_icon, desc, pick }) do
+			table.insert(card_nodes, n)
+		end
 	end
 	self.perk_nodes = card_nodes
 	set_enabled_all(self.perk_nodes, false)
+	self.perk_chosen = false
 
-	-- meta panel
+	-- ---------------------------------------------------------- meta
 	local meta_dim = box(640, 360, 1280, 720, DIM)
-	local meta_panel = icon("ui_panel", 640, 360, 800, 500)
+	local meta_panel = icon("ui_panel", 640, 370, 800, 560)
 	slice9(meta_panel, 18)
-	local meta_title = label("title", i18n.t("meta_title"), 640, 560, GOLD)
-	self.meta_gold = label("label", i18n.t("meta_gold") .. ": " .. tostring(self.gold), 640, 505, CREAM, 0.75)
-	local meta_nodes = { meta_dim, meta_panel, meta_title, self.meta_gold }
+	self.meta_title = label("title", i18n.t("meta_title"), 640, 590, GOLD, 0.9)
+	self.meta_gold = label("label", i18n.t("meta_gold") .. ": " .. tostring(self.gold), 640, 545, CREAM, 0.75)
+	local meta_nodes = { meta_dim, meta_panel, self.meta_title, self.meta_gold }
 	self.meta_rows = {}
 	for i, key in ipairs(META_KEYS) do
-		local y = 420 - (i - 1) * 100
+		local y = 440 - (i - 1) * 100
 		local name_key = (key == "fortify") and "meta_fortify" or ((key == "power") and "meta_power" or "meta_vitality")
 		local name = label("body", i18n.t(name_key), 430, y, WHITE, 0.66)
 		local lvl = label("body", "", 660, y, CREAM, 0.62)
 		local cost = label("body", "", 780, y, GOLD, 0.62)
-		local btn = icon("ui_btn_gold", 910, y, 110, 58)
+		local btn = icon("ui_btn_gold", 930, y, 110, 58)
 		slice9(btn, 14)
-		local btn_txt = label("label", i18n.t("meta_buy"), 910, y, WHITE, 0.62)
+		local btn_txt = label("label", i18n.t("meta_buy"), 930, y, WHITE, 0.62)
 		self.meta_rows[i] = { key = key, name = name, lvl = lvl, cost = cost, btn = btn, btn_txt = btn_txt }
 		for _, n in ipairs({ name, lvl, cost, btn, btn_txt }) do table.insert(meta_nodes, n) end
 	end
-	self.meta_close_btn = icon("ui_btn_dark", 640, 160, 200, 62)
+	self.meta_close_btn = icon("ui_btn_dark", 640, 150, 200, 54)
 	slice9(self.meta_close_btn, 14)
-	self.meta_close_txt = label("label", i18n.t("meta_close"), 640, 160, WHITE, 0.8)
+	self.meta_close_txt = label("label", i18n.t("meta_close"), 640, 150, WHITE, 0.76)
 	table.insert(meta_nodes, self.meta_close_btn)
 	table.insert(meta_nodes, self.meta_close_txt)
 	self.meta_nodes = meta_nodes
 	set_enabled_all(self.meta_nodes, false)
+
+	-- ---------------------------------------------------------- levels
+	local levels_dim = box(640, 360, 1280, 720, DIM)
+	local levels_panel = icon("ui_panel", 640, 360, 1100, 640)
+	slice9(levels_panel, 18)
+	self.levels_title = label("title", i18n.t("levels_title"), 640, 625, GOLD, 0.86)
+	self.levels_hint = label("body", i18n.t("levels_hint"), 640, 558, SOFT, 0.55)
+	gui.set_line_break(self.levels_hint, true)
+	gui.set_size(self.levels_hint, vmath.vector3(960, 34, 0))
+	self.levels_nodes = { levels_dim, levels_panel, self.levels_title, self.levels_hint }
+	self.level_cells = {}
+	for id = 1, 30 do
+		local col = (id - 1) % LEVELS_PER_ROW
+		local row = math.floor((id - 1) / LEVELS_PER_ROW)
+		local x = 250 + col * 156
+		local y = 500 - row * 76
+		local bg = icon("ui_btn_dark", x, y, 140, 64)
+		slice9(bg, 14)
+		local num = label("label", tostring(id), x, y + 9, WHITE, 0.66)
+		local stars = star_row(y - 19, 15, 17, x)
+		local lock = icon("ui_lock", x, y - 14, 24, 24)
+		gui.set_enabled(lock, false)
+		self.level_cells[id] = { bg = bg, num = num, stars = stars, lock = lock }
+		for _, n in ipairs({ bg, num, stars[1], stars[2], stars[3], lock }) do
+			table.insert(self.levels_nodes, n)
+		end
+	end
+	self.levels_endless_btn = icon("ui_btn_dark", 640, 125, 300, 50)
+	slice9(self.levels_endless_btn, 14)
+	self.levels_endless_txt = label("label", i18n.t("endless"), 640, 125, WHITE, 0.62)
+	self.levels_close_btn = icon("ui_btn_dark", 640, 60, 200, 42)
+	slice9(self.levels_close_btn, 14)
+	self.levels_close_txt = label("label", i18n.t("meta_close"), 640, 60, WHITE, 0.6)
+	for _, n in ipairs({ self.levels_endless_btn, self.levels_endless_txt, self.levels_close_btn, self.levels_close_txt }) do
+		table.insert(self.levels_nodes, n)
+	end
+	set_enabled_all(self.levels_nodes, false)
+
+	-- ---------------------------------------------------------- credits
+	local credits_dim = box(640, 360, 1280, 720, DIM)
+	local credits_panel = icon("ui_panel", 640, 370, 780, 580)
+	slice9(credits_panel, 18)
+	self.credits_title_lbl = label("title", i18n.t("credits_title"), 640, 600, GOLD, 0.9)
+	self.credits_body_lbl = label("body", "", 640, 345, CREAM, 0.6)
+	gui.set_line_break(self.credits_body_lbl, true)
+	gui.set_size(self.credits_body_lbl, vmath.vector3(680, 300, 0))
+	self.credits_close_btn = icon("ui_btn_dark", 640, 145, 200, 50)
+	slice9(self.credits_close_btn, 14)
+	self.credits_close_txt = label("label", i18n.t("meta_close"), 640, 145, WHITE, 0.68)
+	self.credits_nodes = {
+		credits_dim, credits_panel, self.credits_title_lbl, self.credits_body_lbl,
+		self.credits_close_btn, self.credits_close_txt,
+	}
+	set_enabled_all(self.credits_nodes, false)
+
+	-- ---------------------------------------------------------- 2P confirm
+	local confirm_dim = box(640, 360, 1280, 720, DIM)
+	local confirm_panel = icon("ui_panel", 640, 360, 660, 320)
+	slice9(confirm_panel, 18)
+	self.confirm_txt = label("label", i18n.t("confirm_2p"), 640, 430, WHITE, 0.62)
+	gui.set_line_break(self.confirm_txt, true)
+	gui.set_size(self.confirm_txt, vmath.vector3(540, 120, 0))
+	self.confirm_yes_btn = icon("ui_btn_gold", 500, 280, 220, 64)
+	slice9(self.confirm_yes_btn, 14)
+	self.confirm_yes_txt = label("label", i18n.t("yes"), 500, 280, WHITE, 0.72)
+	self.confirm_no_btn = icon("ui_btn_dark", 780, 280, 220, 64)
+	slice9(self.confirm_no_btn, 14)
+	self.confirm_no_txt = label("label", i18n.t("no"), 780, 280, WHITE, 0.72)
+	self.confirm_nodes = {
+		confirm_dim, confirm_panel, self.confirm_txt,
+		self.confirm_yes_btn, self.confirm_yes_txt,
+		self.confirm_no_btn, self.confirm_no_txt,
+	}
+	set_enabled_all(self.confirm_nodes, false)
+
+	refresh_language(self)
+	msg.post("/main#main", "hud_ready")
 end
 
--- ------------------------------------------------------------------ input
-function update(self, dt)
-	if not self.focus_acquired then
-		self.focus_acquired = true
-		msg.post(".", "acquire_input_focus")
+-- ------------------------------------------------------------------ helpers
+local function set_hud_visible(self, visible)
+	for _, n in ipairs({ self.coin_pill, self.coin_icon, self.coins, self.pause_btn, self.pause_icon, self.hint }) do
+		gui.set_enabled(n, visible)
 	end
-	if self.keep_blue then
-		local bx, by = camera.world_to_screen(176, 660)
-		gui.set_position(self.keep_blue, vmath.vector3(bx, by, 0))
-		local rx, ry = camera.world_to_screen(1104, 660)
-		gui.set_position(self.keep_red, vmath.vector3(rx, ry, 0))
-	end
-end
-
-local function buy_meta(self, row)
-	if progress.level(row.key) >= 10 then
-		return
-	end
-	if progress.buy(row.key) then
-		audio.play("coins")
-		self.gold = progress.gold()
-		gui.set_text(self.coins, tostring(self.gold))
-		gui.set_text(self.meta_gold, i18n.t("meta_gold") .. ": " .. tostring(self.gold))
-		gui.set_text(row.lvl, i18n.t("meta_lv", { n = progress.level(row.key) }))
-		local maxed = progress.level(row.key) >= 10
-		gui.set_text(row.cost, maxed and "MAX" or tostring(progress.cost(row.key)))
-		gui.set_color(row.cost, maxed and SOFT or GOLD)
+	gui.set_enabled(self.hotseat_badge, visible and self.hotseat)
+	gui.set_enabled(self.hotseat_txt, visible and self.hotseat)
+	for i = 1, 4 do
+		gui.set_enabled(self.unit_bg[i], visible)
+		gui.set_enabled(self.unit_portrait[i], visible)
+		gui.set_enabled(self.unit_labels[i], visible)
 	end
 end
 
-local function open_meta(self)
-	self.meta_open = true
+local function refresh_coin(self)
+	gui.set_text(self.coins, tostring(self.gold))
+end
+
+local function refresh_meta(self)
 	self.gold = progress.gold()
 	gui.set_text(self.meta_gold, i18n.t("meta_gold") .. ": " .. tostring(self.gold))
 	for _, row in ipairs(self.meta_rows) do
 		local lvl = progress.level(row.key)
 		gui.set_text(row.lvl, i18n.t("meta_lv", { n = lvl }))
-		gui.set_text(row.cost, lvl >= 10 and "MAX" or tostring(progress.cost(row.key)))
-		gui.set_color(row.cost, lvl >= 10 and SOFT or GOLD)
+		local maxed = lvl >= 10
+		gui.set_text(row.cost, maxed and i18n.t("max") or tostring(progress.cost(row.key)))
+		gui.set_color(row.cost, maxed and SOFT or GOLD)
 	end
-	set_enabled_all(self.meta_nodes, true)
+end
+
+local function refresh_levels(self)
+	local complete = progress.campaign_complete()
+	local best = progress.best_level()
+	local visible = self.levels_open
+	for id, cell in ipairs(self.level_cells) do
+		local unlocked = complete or id <= best
+		local stars = progress.stars(id)
+		local current = (id == self.current_level)
+		gui.play_flipbook(cell.bg, current and "ui_btn_gold" or "ui_btn_dark")
+		gui.set_slice9(cell.bg, vmath.vector4(14, 14, 14, 14))
+		gui.set_color(cell.bg, unlocked and WHITE or LOCKED)
+		gui.set_text(cell.num, tostring(id))
+		gui.set_color(cell.num, unlocked and (current and WHITE or CREAM) or LOCKED)
+		gui.set_enabled(cell.lock, visible and not unlocked)
+		set_stars(cell.stars, (visible and unlocked) and stars or 0)
+		if not visible or not unlocked then
+			for _, s in ipairs(cell.stars) do gui.set_enabled(s, false) end
+		end
+	end
+	gui.set_enabled(self.levels_endless_btn, visible and complete)
+	gui.set_enabled(self.levels_endless_txt, visible and complete)
+end
+
+local function refresh_credits(self)
+	gui.set_text(self.credits_body_lbl, i18n.t("credits_body", { version = self.version }))
+end
+
+local function apply_hint(self)
+	if self.paused or self.result_open or self.perks_open or self.levels_open then
+		gui.set_text(self.hint, "")
+		return
+	end
+	if self.last_state == "over" or self.last_state == "perk" then
+		gui.set_text(self.hint, "")
+	elseif self.last_state == "enemy" then
+		gui.set_text(self.hint, i18n.t("hint_enemy"))
+	elseif self.hotseat and self.side == "enemy" then
+		gui.set_text(self.hint, i18n.t("p2_turn") .. " · " .. i18n.t("hint_aim"))
+	elseif self.last_state == "aim" then
+		gui.set_text(self.hint, i18n.t("hint_aim"))
+	else
+		gui.set_text(self.hint, "")
+	end
+end
+
+local function apply_result(self, message)
+	self.result_msg = message
+	local title = i18n.t("defeat")
+	if message.endless then
+		title = i18n.t("run_over")
+	elseif message.complete then
+		title = i18n.t("campaign_complete")
+	elseif message.hotseat then
+		title = (message.winner == "player") and i18n.t("p1_wins") or i18n.t("p2_wins")
+	elseif message.win then
+		title = i18n.t("victory")
+	end
+	gui.set_text(self.result_title, title)
+	gui.set_color(self.result_title, (message.win or message.complete) and GOLD or vmath.vector4(1, 0.45, 0.4, 1))
+	local btn_key = message.endless and "endless_again" or (message.complete and "new_run" or "retry")
+	gui.set_text(self.result_btn_text, i18n.t(btn_key))
+	if message.endless then
+		local best = message.best_wave or 0
+		gui.set_text(self.result_gain, best > 0 and i18n.t("best_wave", { n = best }) or (i18n.t("wave") .. " " .. tostring(message.wave or 1)))
+	else
+		local gain = message.complete and 0 or (message.gain or 0)
+		gui.set_text(self.result_gain, gain > 0 and ("+" .. tostring(gain) .. " " .. i18n.t("gold")) or "")
+	end
+	set_stars(self.result_stars, (message.hotseat or message.endless) and 0 or (message.stars or 0))
+	local show_endless = message.complete and true or false
+	gui.set_enabled(self.endless_btn, show_endless)
+	gui.set_enabled(self.endless_txt, show_endless)
+end
+
+function refresh_language(self)
+	if not self.pause_title then return end
+	gui.set_text(self.pause_title, i18n.t("paused"))
+	gui.set_text(self.resume_txt, i18n.t("resume"))
+	gui.set_text(self.levels_txt, i18n.t("levels"))
+	gui.set_text(self.pause_meta_txt, i18n.t("meta_title"))
+	gui.set_text(self.language_txt, i18n.t("language") .. ": " .. string.upper(i18n.current_lang))
+	gui.set_text(self.p2_txt, i18n.t("two_players"))
+	gui.set_text(self.credits_txt, i18n.t("credits"))
+	gui.set_text(self.pause_hint, i18n.t("resume_hint"))
+	gui.set_text(self.levels_title, i18n.t("levels_title"))
+	gui.set_text(self.levels_hint, i18n.t("levels_hint"))
+	gui.set_text(self.levels_close_txt, i18n.t("meta_close"))
+	gui.set_text(self.levels_endless_txt, i18n.t("endless"))
+	gui.set_text(self.credits_title_lbl, i18n.t("credits_title"))
+	gui.set_text(self.credits_close_txt, i18n.t("meta_close"))
+	gui.set_text(self.confirm_txt, i18n.t("confirm_2p"))
+	gui.set_text(self.confirm_yes_txt, i18n.t("yes"))
+	gui.set_text(self.confirm_no_txt, i18n.t("no"))
+	gui.set_text(self.meta_title, i18n.t("meta_title"))
+	gui.set_text(self.meta_gold, i18n.t("meta_gold") .. ": " .. tostring(progress.gold()))
+	gui.set_text(self.meta_close_txt, i18n.t("meta_close"))
+	gui.set_text(self.result_levels_txt, i18n.t("levels"))
+	gui.set_text(self.result_meta_txt, i18n.t("meta_title"))
+	for i, row in ipairs(self.meta_rows) do
+		local key = META_KEYS[i]
+		local name_key = (key == "fortify") and "meta_fortify" or ((key == "power") and "meta_power" or "meta_vitality")
+		gui.set_text(row.name, i18n.t(name_key))
+		gui.set_text(row.btn_txt, i18n.t("meta_buy"))
+	end
+	for i, role in ipairs(self.unit_roles) do
+		gui.set_text(self.unit_labels[i], i18n.t("unit_" .. tostring(role)))
+	end
+	for i = 1, 3 do
+		gui.set_text(self.perk_card_pick[i], i18n.t("tap_pick"))
+	end
+	refresh_settings(self)
+	refresh_meta(self)
+	refresh_levels(self)
+	refresh_credits(self)
+	if self.result_open and self.result_msg then apply_result(self, self.result_msg) end
+	apply_hint(self)
+end
+
+local function open_pause(self)
+	self.paused = true
+	set_enabled_all(self.pause_nodes, true)
+	apply_hint(self)
+end
+
+local function close_pause(self)
+	self.paused = false
+	set_enabled_all(self.pause_nodes, false)
+	apply_hint(self)
+end
+
+local function close_levels(self)
+	self.levels_open = false
+	set_enabled_all(self.levels_nodes, false)
+	apply_hint(self)
+end
+
+local function open_credits(self)
+	self.credits_open = true
+	refresh_credits(self)
+	set_enabled_all(self.credits_nodes, true)
+end
+
+local function close_credits(self)
+	self.credits_open = false
+	set_enabled_all(self.credits_nodes, false)
+end
+
+local function close_confirm(self)
+	self.confirm_2p = false
+	set_enabled_all(self.confirm_nodes, false)
 end
 
 local function close_meta(self)
@@ -318,8 +601,98 @@ local function close_perks(self)
 	set_enabled_all(self.perk_nodes, false)
 end
 
+local function hide_tutorial(self)
+	if not self.hand_on then return end
+	self.hand_on = false
+	gui.set_enabled(self.tutorial_hand, false)
+	progress.set_tutorial_seen()
+end
+
+local function show_tutorial(self)
+	if progress.tutorial_seen() or self.hotseat then return end
+	self.hand_on = true
+	self.hand_t = 0
+	gui.set_enabled(self.tutorial_hand, true)
+end
+
+-- ------------------------------------------------------------------ input
+function update(self, dt)
+	if not self.focus_acquired then
+		self.focus_acquired = true
+		msg.post(".", "acquire_input_focus")
+	end
+	if self.hand_on then
+		self.hand_t = self.hand_t + dt
+		local k = (math.sin(self.hand_t * 2.2) + 1) * 0.5
+		local x = 720 - 90 * k
+		local y = 300 - 76 * k
+		gui.set_position(self.tutorial_hand, vmath.vector3(x, y, 0))
+		local s = 0.95 + 0.08 * math.sin(self.hand_t * 4)
+		gui.set_scale(self.tutorial_hand, vmath.vector3(s, s, 1))
+		gui.set_color(self.tutorial_hand, vmath.vector4(1, 1, 1, 0.75 + 0.2 * k))
+	end
+end
+
+local function buy_meta(self, row)
+	if progress.level(row.key) >= 10 then return end
+	if progress.buy(row.key) then
+		audio.play("coins")
+		self.gold = progress.gold()
+		refresh_coin(self)
+		refresh_meta(self)
+	end
+end
+
 function on_input(self, action_id, action)
 	if action_id ~= hash("touch") or not action.pressed then
+		return false
+	end
+	if poki.ad_active() then return true end
+
+	if self.confirm_2p then
+		if gui.pick_node(self.confirm_yes_btn, action.x, action.y) then
+			audio.play_click()
+			close_confirm(self)
+			msg.post("/main#main", "toggle_hotseat")
+			return true
+		end
+		if gui.pick_node(self.confirm_no_btn, action.x, action.y) then
+			audio.play_click()
+			close_confirm(self)
+			return true
+		end
+		return false
+	end
+
+	if self.credits_open then
+		if gui.pick_node(self.credits_close_btn, action.x, action.y) then
+			audio.play_click()
+			close_credits(self)
+			return true
+		end
+		return false
+	end
+
+	if self.levels_open then
+		if gui.pick_node(self.levels_close_btn, action.x, action.y) then
+			audio.play_click()
+			close_levels(self)
+			return true
+		end
+		if progress.campaign_complete() and gui.pick_node(self.levels_endless_btn, action.x, action.y) then
+			audio.play_click()
+			close_levels(self)
+			msg.post("/main#main", "start_endless")
+			return true
+		end
+		for id, cell in ipairs(self.level_cells) do
+			if level_unlocked(id) and gui.pick_node(cell.bg, action.x, action.y) then
+				audio.play_click()
+				close_levels(self)
+				msg.post("/main#main", "start_level", { level = id })
+				return true
+			end
+		end
 		return false
 	end
 
@@ -337,17 +710,20 @@ function on_input(self, action_id, action)
 		end
 		return false
 	end
+
 	if self.perks_open then
+		if self.perk_chosen then return false end
 		for i, bg in ipairs(self.perk_card_bg) do
 			if gui.pick_node(bg, action.x, action.y) then
 				audio.play_click()
-				close_perks(self)
+				self.perk_chosen = true
 				msg.post("/main#main", "pick_perk", { index = i })
 				return true
 			end
 		end
 		return false
 	end
+
 	if self.result_open then
 		if gui.pick_node(self.endless_btn, action.x, action.y) then
 			audio.play_click()
@@ -361,37 +737,73 @@ function on_input(self, action_id, action)
 		end
 		if gui.pick_node(self.result_meta_btn, action.x, action.y) then
 			audio.play_click()
-			open_meta(self)
+			self.meta_open = true
+			refresh_meta(self)
+			set_enabled_all(self.meta_nodes, true)
+			return true
+		end
+		if gui.pick_node(self.result_levels_btn, action.x, action.y) then
+			audio.play_click()
+			self.levels_open = true
+			set_enabled_all(self.levels_nodes, true)
+			refresh_levels(self)
 			return true
 		end
 		return false
 	end
+
 	if self.paused then
+		if gui.pick_node(self.resume_btn, action.x, action.y) then
+			audio.play_click()
+			msg.post("/main#main", "toggle_pause")
+			return true
+		end
+		if gui.pick_node(self.levels_btn, action.x, action.y) then
+			audio.play_click()
+			self.levels_open = true
+			set_enabled_all(self.levels_nodes, true)
+			refresh_levels(self)
+			return true
+		end
 		if gui.pick_node(self.pause_meta_btn, action.x, action.y) then
 			audio.play_click()
-			open_meta(self)
+			self.meta_open = true
+			refresh_meta(self)
+			set_enabled_all(self.meta_nodes, true)
 			return true
 		end
 		if gui.pick_node(self.sfx_btn, action.x, action.y) then
 			local on = progress.setting("sfx") == 0
 			progress.set_setting("sfx", on)
-			if on then
-				audio.set_volume("sfx", 1.0)
-				refresh_settings(self)
-				audio.play_click()
-			else
-				audio.play_click()
-				audio.set_volume("sfx", 0.0)
-				refresh_settings(self)
-			end
+			audio.set_volume("sfx", on and 1.0 or 0.0)
+			refresh_settings(self)
+			if on then audio.play_click() end
 			return true
 		end
 		if gui.pick_node(self.music_btn, action.x, action.y) then
-			audio.play_click()
 			local on = progress.setting("music") == 0
 			progress.set_setting("music", on)
 			audio.set_volume("music", on and 1.0 or 0.0)
 			refresh_settings(self)
+			audio.play_click()
+			return true
+		end
+		if gui.pick_node(self.language_btn, action.x, action.y) then
+			audio.play_click()
+			i18n.next_language()
+			progress.set_language(i18n.current_lang)
+			refresh_language(self)
+			return true
+		end
+		if gui.pick_node(self.p2_btn, action.x, action.y) then
+			audio.play_click()
+			self.confirm_2p = true
+			set_enabled_all(self.confirm_nodes, true)
+			return true
+		end
+		if gui.pick_node(self.credits_btn, action.x, action.y) then
+			audio.play_click()
+			open_credits(self)
 			return true
 		end
 		if gui.pick_node(self.pause_btn, action.x, action.y) then
@@ -401,6 +813,7 @@ function on_input(self, action_id, action)
 		end
 		return false
 	end
+
 	if self.can_select then
 		for i, bg in ipairs(self.unit_bg) do
 			if gui.pick_node(bg, action.x, action.y) then
@@ -415,11 +828,6 @@ function on_input(self, action_id, action)
 		msg.post("/main#main", "toggle_pause")
 		return true
 	end
-	if gui.pick_node(self.p2_btn, action.x, action.y) then
-		audio.play_click()
-		msg.post("/main#main", "toggle_hotseat")
-		return true
-	end
 	return false
 end
 
@@ -427,10 +835,17 @@ end
 function on_message(self, message_id, message, sender)
 	if message_id == hash("hud_state") then
 		local units = message.units or {}
+		self.last_units = units
 		self.can_select = (message.state == "aim")
 		self.hotseat = message.hotseat and true or false
 		self.side = message.side or "player"
-		gui.set_color(self.p2_btn, self.hotseat and GOLD or WHITE)
+		self.current_level = message.level_id or 1
+		self.last_state = message.state or "aim"
+		gui.set_enabled(self.hotseat_badge, self.hotseat)
+		gui.set_enabled(self.hotseat_txt, self.hotseat)
+		if self.hotseat then
+			gui.set_text(self.hotseat_txt, "2P · " .. (self.side == "enemy" and "P2" or "P1"))
+		end
 		for i, row in ipairs(units) do
 			local bg = self.unit_bg[i]
 			if bg then
@@ -438,9 +853,7 @@ function on_message(self, message_id, message, sender)
 					self.unit_roles[i] = row.role
 					gui.play_flipbook(self.unit_portrait[i], "portrait_" .. row.role)
 				end
-				if row.label then
-					gui.set_text(self.unit_labels[i], row.label)
-				end
+				if row.label then gui.set_text(self.unit_labels[i], row.label) end
 				local ready = row.alive and (row.cooldown or 0) == 0
 				local alpha = ready and 1 or 0.38
 				gui.play_flipbook(bg, row.selected and "ui_btn_gold" or "ui_btn_dark")
@@ -458,20 +871,13 @@ function on_message(self, message_id, message, sender)
 			gui.set_color(self.unit_labels[i], vmath.vector4(1, 1, 1, 0.12))
 			gui.set_text(self.unit_labels[i], "")
 		end
-		if message.state == "over" or message.state == "perk" then
-			gui.set_text(self.hint, "")
-		elseif message.state == "enemy" then
-			gui.set_text(self.hint, i18n.t("hint_enemy"))
-		elseif message.hotseat and message.side == "enemy" then
-			gui.set_text(self.hint, i18n.t("p2_turn") .. " · " .. i18n.t("hint_aim"))
-		elseif message.state == "aim" then
-			gui.set_text(self.hint, i18n.t("hint_aim"))
-		else
-			gui.set_text(self.hint, "")
+		apply_hint(self)
+		if self.last_state == "aim" and self.current_level == 1 and not self.hotseat then
+			show_tutorial(self)
+		elseif self.last_state == "flying" then
+			hide_tutorial(self)
 		end
-		if message.level_id then
-			gui.set_text(self.level_label, tostring(message.level_name or ""))
-		end
+		if self.levels_open then refresh_levels(self) end
 
 	elseif message_id == hash("show_banner") then
 		self.banner_seq = self.banner_seq + 1
@@ -531,8 +937,14 @@ function on_message(self, message_id, message, sender)
 			local o = offers[i]
 			gui.set_text(self.perk_card_name[i], o and o.name or "")
 			gui.set_text(self.perk_card_desc[i], o and o.desc or "")
+			gui.play_flipbook(self.perk_card_icon[i], (o and o.icon) or "ui_star")
 		end
 		self.perks_open = true
+		self.perk_chosen = false
+		set_hud_visible(self, false)
+		gui.set_enabled(self.pause_btn, false)
+		gui.set_enabled(self.pause_icon, false)
+		gui.set_enabled(self.gain_float, false)
 		gui.set_enabled(self.banner, false)
 		gui.set_enabled(self.banner_text, false)
 		set_enabled_all(self.perk_nodes, true)
@@ -548,7 +960,7 @@ function on_message(self, message_id, message, sender)
 
 	elseif message_id == hash("hud_gold") then
 		self.gold = message.gold or progress.gold()
-		gui.set_text(self.coins, tostring(self.gold))
+		refresh_coin(self)
 		if (message.gain or 0) > 0 then
 			local n = self.gain_float
 			pcall(gui.cancel_animation, n, "position")
@@ -566,48 +978,51 @@ function on_message(self, message_id, message, sender)
 	elseif message_id == hash("battle_over") then
 		self.result_open = true
 		self.result_win = message.win and true or false
+		set_hud_visible(self, false)
+		gui.set_enabled(self.pause_btn, false)
+		gui.set_enabled(self.pause_icon, false)
+		gui.set_enabled(self.gain_float, false)
 		gui.set_enabled(self.banner, false)
 		gui.set_enabled(self.banner_text, false)
-		local title = i18n.t("defeat")
-		if message.endless then
-			title = i18n.t("run_over")
-		elseif message.complete then
-			title = i18n.t("campaign_complete")
-		elseif message.hotseat then
-			title = (message.winner == "player") and i18n.t("p1_wins") or i18n.t("p2_wins")
-		elseif message.win then
-			title = i18n.t("victory")
-		end
-		gui.set_text(self.result_title, title)
-		gui.set_color(self.result_title, (message.win or message.complete) and GOLD or vmath.vector4(1, 0.45, 0.4, 1))
-		local btn_key = message.endless and "endless_again" or (message.complete and "new_run" or "retry")
-		gui.set_text(self.result_btn_text, i18n.t(btn_key))
-		if message.endless then
-			local best = message.best_wave or 0
-			gui.set_text(self.result_gain, best > 0 and i18n.t("best_wave", { n = best }) or (i18n.t("wave") .. " " .. tostring(message.wave or 1)))
-		else
-			local gain = message.complete and 0 or (message.gain or 0)
-			gui.set_text(self.result_gain, gain > 0 and ("+" .. tostring(gain) .. " " .. i18n.t("gold")) or "")
-		end
+		apply_result(self, message)
 		set_enabled_all(self.result_nodes, true)
 		local show_endless = message.complete and true or false
 		gui.set_enabled(self.endless_btn, show_endless)
 		gui.set_enabled(self.endless_txt, show_endless)
-		set_stars(self.result_stars, (message.hotseat or message.endless) and 0 or (message.stars or 0))
 
 	elseif message_id == hash("battle_restart") then
 		self.result_open = false
-		close_perks(self)
-		close_meta(self)
+		self.result_msg = nil
+		self.perk_chosen = false
+		self.meta_open = false
+		self.levels_open = false
+		self.credits_open = false
+		self.confirm_2p = false
+		self.paused = false
 		set_enabled_all(self.result_nodes, false)
+		set_enabled_all(self.perk_nodes, false)
+		set_enabled_all(self.meta_nodes, false)
+		set_enabled_all(self.levels_nodes, false)
+		set_enabled_all(self.credits_nodes, false)
+		set_enabled_all(self.confirm_nodes, false)
+		set_enabled_all(self.pause_nodes, false)
+		set_hud_visible(self, true)
+		audio.resume_all()
+		hide_tutorial(self)
+		apply_hint(self)
 
 	elseif message_id == hash("pause_changed") then
 		self.paused = message.paused and true or false
 		set_enabled_all(self.pause_nodes, self.paused)
 		if self.paused then
 			audio.pause_all()
+			apply_hint(self)
 		else
 			audio.resume_all()
+			apply_hint(self)
 		end
+
+	elseif message_id == hash("language_changed") then
+		refresh_language(self)
 	end
 end

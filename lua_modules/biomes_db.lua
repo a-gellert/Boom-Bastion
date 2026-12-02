@@ -8,6 +8,7 @@ local function c(r, g, b, a) return vmath.vector4(r, g, b, a or 1) end
 M.LIST = {
 	meadow = {
 		name = "MEADOW",
+		grade = c(1.0, 0.96, 0.82, 0.04),
 		sky_top = c(0.56, 0.72, 0.91), sky_bottom = c(1.0, 0.85, 0.66),
 		haze = c(1.0, 0.70, 0.38, 0.32), sun = c(1.0, 0.89, 0.64),
 		hills_back = c(0.74, 0.82, 0.90, 0.55), hills_far = c(0.62, 0.73, 0.84),
@@ -15,6 +16,7 @@ M.LIST = {
 	},
 	desert = {
 		name = "DUNES",
+		grade = c(1.0, 0.78, 0.45, 0.14),
 		sky_top = c(0.95, 0.76, 0.52), sky_bottom = c(0.98, 0.55, 0.34),
 		haze = c(1.0, 0.55, 0.22, 0.40), sun = c(1.0, 0.82, 0.45),
 		hills_back = c(0.88, 0.70, 0.52, 0.55), hills_far = c(0.78, 0.53, 0.33),
@@ -22,6 +24,7 @@ M.LIST = {
 	},
 	frost = {
 		name = "FROST",
+		grade = c(0.72, 0.88, 1.0, 0.30),
 		sky_top = c(0.66, 0.83, 0.95), sky_bottom = c(0.91, 0.96, 1.0),
 		haze = c(0.75, 0.89, 1.0, 0.30), sun = c(1.0, 0.95, 0.82),
 		hills_back = c(0.86, 0.92, 0.97, 0.60), hills_far = c(0.72, 0.81, 0.90),
@@ -29,6 +32,7 @@ M.LIST = {
 	},
 	volcano = {
 		name = "CALDERA",
+		grade = c(1.0, 0.35, 0.12, 0.14),
 		sky_top = c(0.23, 0.16, 0.29), sky_bottom = c(0.76, 0.27, 0.16),
 		haze = c(1.0, 0.42, 0.16, 0.40), sun = c(1.0, 0.55, 0.22),
 		hills_back = c(0.42, 0.23, 0.29, 0.60), hills_far = c(0.29, 0.16, 0.22),
@@ -36,6 +40,7 @@ M.LIST = {
 	},
 	sky = {
 		name = "SKY",
+		grade = c(0.78, 0.92, 1.0, 0.08),
 		sky_top = c(0.50, 0.72, 1.0), sky_bottom = c(0.84, 0.94, 1.0),
 		haze = c(1, 1, 1, 0.28), sun = c(1.0, 0.95, 0.82),
 		hills_back = c(0.80, 0.90, 1.0, 0.50), hills_far = c(0.66, 0.83, 0.95),
@@ -43,6 +48,7 @@ M.LIST = {
 	},
 	night = {
 		name = "NIGHT",
+		grade = c(0.18, 0.24, 0.46, 0.18),
 		sky_top = c(0.10, 0.14, 0.25), sky_bottom = c(0.23, 0.29, 0.48),
 		haze = c(0.42, 0.48, 0.69, 0.30), sun = c(0.91, 0.94, 1.0),
 		hills_back = c(0.16, 0.21, 0.31, 0.60), hills_far = c(0.13, 0.16, 0.24),

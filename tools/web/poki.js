@@ -1,6 +1,6 @@
 /* Bastion Blast — Poki SDK bridge.
  * Loaded from index.html by tools/patch_bundle.js. On non-Poki hosts every call
- * is a no-op, so the same bundle runs on itch.io, Yandex and localhost.
+ * is a no-op, so the same bundle runs on itch.io and localhost.
  *
  * Headless tests set window.BastionPokiTest = true (tools/web_smoke.js --poki=1):
  * the bridge then reports itself as available and completes a fake ad in 700 ms.
@@ -9,7 +9,7 @@
   'use strict';
 
   function isTest() {
-    return window.BastionPokiTest === true || /[?&]pokitest=1/.test(location.search);
+    return window.BastionPokiTest === true;
   }
   var sdk = null;
   var loading = false;
@@ -19,7 +19,9 @@
   function note(name, extra) {
     log.push({ name: name, t: Date.now(), extra: extra || null });
     if (log.length > 40) log.shift();
-    if (window.console && console.log) console.log('[POKI]', name, extra || '');
+    if (window.BastionPokiDebug && window.console && console.log) {
+      console.log('[POKI]', name, extra || '');
+    }
   }
 
   function onPokiHost() {
@@ -92,6 +94,11 @@
         return false;
       }
       return true;
+    },
+    getLanguage: function () {
+      if (isTest()) return 'en';
+      if (!sdk || !sdk.getLanguage) return '';
+      try { return String(sdk.getLanguage() || ''); } catch (e) { return ''; }
     },
     adActive: function () { return adActive; },
     log: log

@@ -20,14 +20,19 @@ end
 M.KEYS = { "fortify", "power", "vitality" }
 
 local DEFAULTS = {
+	version = 2,
 	gold = 0,
 	fortify = 0,
 	power = 0,
 	vitality = 0,
 	best_level = 1,
+	current_level = 1,
 	best_wave = 0,
 	music = 1,
 	sfx = 1,
+	campaign_complete = 0,
+	tutorial_seen = 0,
+	lang = "",
 }
 
 M.data = nil
@@ -47,11 +52,27 @@ function M.load()
 			M.data[k] = tonumber(saved[k]) or v
 		end
 		M.data.stars = (type(saved.stars) == "table") and saved.stars or {}
+		M.data.run_perks = {}
+		if type(saved.run_perks) == "table" then
+			for _, id in ipairs(saved.run_perks) do
+				if type(id) == "string" and #M.data.run_perks < 64 then
+					table.insert(M.data.run_perks, id)
+				end
+			end
+		end
 	else
 		M.data = {}
 		for k, v in pairs(DEFAULTS) do M.data[k] = v end
 		M.data.stars = {}
+		M.data.run_perks = {}
 	end
+	M.data.version = 2
+	M.data.gold = math.max(0, math.floor(tonumber(M.data.gold) or 0))
+	M.data.best_level = math.max(1, math.floor(tonumber(M.data.best_level) or 1))
+	M.data.current_level = math.max(1, math.floor(tonumber(M.data.current_level) or M.data.best_level))
+	M.data.campaign_complete = (tonumber(M.data.campaign_complete) == 1) and 1 or 0
+	M.data.tutorial_seen = (tonumber(M.data.tutorial_seen) == 1) and 1 or 0
+	M.data.lang = tostring(M.data.lang or "")
 	return M.data
 end
 
@@ -123,6 +144,28 @@ function M.set_best_level(n)
 	end
 end
 
+-- Last level the player entered; this is what "Continue" resumes, including replays.
+function M.current_level()
+	return math.max(1, math.floor(tonumber(M.load().current_level) or M.best_level()))
+end
+
+function M.set_current_level(n)
+	M.load()
+	local v = math.max(1, math.floor(tonumber(n) or 1))
+	if M.data.current_level ~= v then
+		M.data.current_level = v
+		M.save()
+	end
+end
+
+-- A fresh campaign keeps unlocks/stars but resumes at level 1.
+function M.begin_new_run()
+	M.load()
+	M.data.current_level = 1
+	M.data.run_perks = {}
+	M.save()
+end
+
 -- Sound settings: 1 = on, 0 = off. Persisted with the rest of the save.
 function M.setting(key)
 	return tonumber(M.load()[key]) or 0
@@ -165,6 +208,74 @@ function M.set_best_wave(wave)
 		M.data.best_wave = wave
 		M.save()
 	end
+end
+
+-- Campaign completion and the current roguelite run survive a reload.
+function M.campaign_complete()
+	return M.load().campaign_complete == 1
+end
+
+function M.set_campaign_complete(value)
+	M.load()
+	local v = value and 1 or 0
+	if M.data.campaign_complete ~= v then
+		M.data.campaign_complete = v
+		M.save()
+	end
+end
+
+function M.tutorial_seen()
+	return M.load().tutorial_seen == 1
+end
+
+function M.set_tutorial_seen()
+	M.load()
+	if M.data.tutorial_seen ~= 1 then
+		M.data.tutorial_seen = 1
+		M.save()
+	end
+end
+
+function M.run_perks()
+	M.load()
+	local out = {}
+	for _, id in ipairs(M.data.run_perks or {}) do
+		table.insert(out, id)
+	end
+	return out
+end
+
+function M.set_run_perks(list)
+	M.load()
+	M.data.run_perks = {}
+	for _, id in ipairs(list or {}) do
+		if type(id) == "string" and #M.data.run_perks < 64 then
+			table.insert(M.data.run_perks, id)
+		end
+	end
+	M.save()
+end
+
+-- Player language choice; empty means "auto from Poki / browser".
+function M.language()
+	return tostring(M.load().lang or "")
+end
+
+function M.set_language(code)
+	M.load()
+	M.data.lang = tostring(code or "")
+	M.save()
+end
+
+-- Debug/QA only: wipe progression and write a clean save.
+function M.reset()
+	M.data = {}
+	for k, v in pairs(DEFAULTS) do M.data[k] = v end
+	M.data.version = 2
+	M.data.stars = {}
+	M.data.run_perks = {}
+	M.save()
+	return M.data
 end
 
 return M

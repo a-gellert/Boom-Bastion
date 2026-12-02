@@ -9,10 +9,10 @@
 - Engine: Defold 1.14, Lua, `shared_state = 1`, design resolution 1280x720.
 - No external game dependencies. Do not add any without an explicit decision.
 - The old Worms-like prototype was stripped in M0; `git show c1d495c` has it if something is needed.
-- Art: `node tools/gen_sprites.js` (procedural PNGs -> main/assets/art, `icon.png`, atlas, lua_modules/art_sizes.lua). Never hand-edit generated art.
-- Build: `powershell -File tools/build.ps1` -> `bundle/web` (debug 5.02 MB); `-Variant release` -> 4.55 MB. Both run `tools/patch_bundle.js` (icon, favicon, meta, Poki loader).
-- Package: `powershell -File tools/package.ps1` -> `dist/BastionBlast-web.zip` (2.56 MB).
-- Store pack: `powershell -File tools/gen_store.ps1` -> `store/` (screenshots + key art).
+- Art: `node tools/gen_sprites.js` (procedural PNGs -> main/assets/art, atlas, lua_modules/art_sizes.lua); release `icon.png` and `splash.png` come from `tools/gen_brand.ps1`. Never hand-edit generated art.
+- Build: `powershell -File tools/build.ps1` -> `bundle/web` (debug ~5.2 MB); `-Variant release` -> ~4.7 MB. Both run `tools/patch_bundle.js` (icon, OFL, favicon, meta, layout, Poki loader).
+- Package: `powershell -File tools/package.ps1` -> `dist/BastionBlast-web.zip` (~2.7 MB).
+- Store pack: `powershell -File tools/store_capture.ps1` -> `store/` (screenshots, icon, static thumbnail, key art); `tools/gen_video.ps1` -> 1080×1080 animated thumbnail.
 - Run: `powershell -File tools/serve.ps1` -> http://127.0.0.1:8080/.
 - Headless check: `powershell -File tools/smoke.ps1` (Edge/Chrome, counts Lua/JS errors, saves screenshots to `captures/`); `-Poki` enables the mock bridge, `-Lang en` forces English, `fps:2000` measures rAF.
 - Bob/JDK live in `C:\Program Files (x86)\Defold`.

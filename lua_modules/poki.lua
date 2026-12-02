@@ -2,20 +2,24 @@
 -- Optional Poki SDK bridge. The web bundle ships tools/web/poki.js, which loads the
 -- official SDK only on Poki hosts; everywhere else every call is a no-op.
 -- Keep this module dependency-free: it must also run in the native editor.
+--
+-- Event order is the one Poki expects:
+--   gameLoadingFinished -> (first input) gameplayStart
+--   pause/level end -> gameplayStop -> commercialBreak -> gameplayStart
+-- Never send SDK events while an ad is playing.
 
 local M = {}
 
 local available = false
 local checked = false
 local loading_sent = false
-local gameplay_running = false
-local gameplay_sent = false
+local loading_requested = false
+local gameplay_wanted = false
+local gameplay_active = false
+local in_ad = false
+local ad_poll = 0
 local check_timer = 0
 local recheck_left = 20
-local ad_active = false
-local ad_poll = 0
-local wins = 0
-local last_ad = -999
 
 local function js(code)
 	if not (html5 and html5.run) then return nil end
@@ -24,21 +28,35 @@ local function js(code)
 	return nil
 end
 
-local function detect()
+local function sdk_available()
 	local res = js("(window.BastionPoki && window.BastionPoki.available && window.BastionPoki.available()) ? 1 : 0")
-	available = (res == "1" or res == "true")
+	return res == "1" or res == "true"
+end
+
+local function send_loading()
+	if loading_sent then return end
+	loading_sent = true
+	js("window.BastionPoki.gameLoadingFinished && window.BastionPoki.gameLoadingFinished()")
+end
+
+local function send_start()
+	if gameplay_active or in_ad then return end
+	gameplay_active = true
+	js("window.BastionPoki.gameplayStart && window.BastionPoki.gameplayStart()")
+end
+
+local function send_stop()
+	if not gameplay_active then return end
+	gameplay_active = false
+	js("window.BastionPoki.gameplayStop && window.BastionPoki.gameplayStop()")
+end
+
+local function detect()
+	available = sdk_available()
 	checked = true
-	if available then
-		if not loading_sent then
-			loading_sent = true
-			js("window.BastionPoki.gameLoadingFinished && window.BastionPoki.gameLoadingFinished()")
-		end
-		-- The SDK can initialise after the first battle starts; replay the state.
-		if gameplay_running and not gameplay_sent then
-			gameplay_sent = true
-			js("window.BastionPoki.gameplayStart && window.BastionPoki.gameplayStart()")
-		end
-	end
+	if not available then return end
+	if loading_requested then send_loading() end
+	if gameplay_wanted then send_start() end
 end
 
 function M.init()
@@ -49,61 +67,54 @@ function M.available()
 	return available
 end
 
-function M.gameplay_start()
-	gameplay_running = true
-	if available and not gameplay_sent then
-		gameplay_sent = true
-		js("window.BastionPoki.gameplayStart && window.BastionPoki.gameplayStart()")
+function M.get_language()
+	local res = js("window.BastionPoki && window.BastionPoki.getLanguage ? window.BastionPoki.getLanguage() : ''")
+	if type(res) == "string" and #res >= 2 then
+		return string.lower(string.sub(res, 1, 2))
 	end
-end
-
-function M.gameplay_stop()
-	gameplay_running = false
-	gameplay_sent = false
-	if available then js("window.BastionPoki.gameplayStop && window.BastionPoki.gameplayStop()") end
-end
-
-function M.happy_time()
-	if available then js("window.BastionPoki.happyTime && window.BastionPoki.happyTime()") end
+	return ""
 end
 
 function M.game_loading_finished()
-	if available and not loading_sent then
-		loading_sent = true
-		js("window.BastionPoki.gameLoadingFinished && window.BastionPoki.gameLoadingFinished()")
+	loading_requested = true
+	if available then send_loading() end
+end
+
+function M.gameplay_start()
+	gameplay_wanted = true
+	if available then send_start() end
+end
+
+function M.gameplay_stop()
+	gameplay_wanted = false
+	if available and not in_ad then send_stop() end
+end
+
+function M.happy_time()
+	if available and not in_ad then
+		js("window.BastionPoki.happyTime && window.BastionPoki.happyTime()")
 	end
 end
 
--- Starts a rewarded/interstitial break. Returns true when the SDK accepted it.
+-- Starts an interstitial break. Returns true when the SDK accepted it; the caller
+-- must wait for update() to return "ad_end" before resuming.
 function M.commercial_break()
-	if not available then return false end
+	if not available or in_ad then return false end
+	send_stop()
 	local res = js("window.BastionPoki.commercialBreak ? (window.BastionPoki.commercialBreak() ? 1 : 0) : 0")
-	if res == "1" then
-		ad_active = true
+	if res == "1" or res == "true" then
+		in_ad = true
 		ad_poll = 0
-		return true
-	end
-	return false
-end
-
--- Every third win, at most once per two minutes of battle time.
-function M.maybe_commercial(battle_time)
-	wins = wins + 1
-	if wins % 3 ~= 0 then return false end
-	if (battle_time or 0) - last_ad < 120 then return false end
-	if M.commercial_break() then
-		last_ad = battle_time or 0
+		-- Poki wants gameplayStop before a break; the caller has already sent it.
 		return true
 	end
 	return false
 end
 
 function M.ad_active()
-	return ad_active
+	return in_ad
 end
 
--- Polls the ad state while a break is running. Returns "ad_end" on the frame the
--- break finishes so the caller can restore the mix.
 function M.update(dt)
 	if not checked or (not available and recheck_left > 0) then
 		check_timer = check_timer + dt
@@ -113,13 +124,13 @@ function M.update(dt)
 			detect()
 		end
 	end
-	if ad_active then
+	if in_ad then
 		ad_poll = ad_poll + dt
 		if ad_poll >= 0.25 then
 			ad_poll = 0
 			local res = js("(window.BastionPoki && window.BastionPoki.adActive && window.BastionPoki.adActive()) ? 1 : 0")
 			if res ~= "1" then
-				ad_active = false
+				in_ad = false
 				return "ad_end"
 			end
 		end

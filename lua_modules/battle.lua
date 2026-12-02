@@ -177,6 +177,11 @@ function M.build_arena(self)
 	arena("bg_bird", 350, 600, -0.951, 18, 9, WHITE)
 	arena("bg_bird", 390, 588, -0.951, 14, 7, WHITE)
 	arena("bg_bird", 900, 640, -0.951, 16, 8, WHITE)
+
+	-- Full-arena colour grade, drawn over the world but below the GUI. Tinting the
+	-- green base art with white does not make frost, so each biome gets a wash.
+	id, url = arena("white_pixel", 640, 360, -0.1, 1720, 1040, vmath.vector4(1, 1, 1, 0))
+	ref("grade", id, url)
 end
 
 function M.apply_biome(self, biome_id)
@@ -198,8 +203,60 @@ function M.apply_biome(self, biome_id)
 	tint("hills_near", p.hills_near)
 	tint("grass", p.grass)
 	tint("grass_top", p.grass_top)
+	tint("grade", p.grade or vmath.vector4(1, 1, 1, 0))
 	for _, t in ipairs(b.arena_refs.tufts or {}) do
 		go.set(t.url, "tint", p.grass_top)
+	end
+end
+
+-- Small per-biome ambient layer: petals, dust, snow, embers, cloud wisps, fireflies.
+-- Twenty sprites at most, one controller update, deleted with the rest of b.ids.
+local AMBIENT = {
+	meadow = { anim = "fx_dot", n = 10, w = 3, h = 3, tint = { 1.0, 0.92, 0.55, 0.55 }, vx = 12, vy = -7, s = 1.0 },
+	desert = { anim = "fx_dust", n = 12, w = 36, h = 18, tint = { 1.0, 0.82, 0.55, 0.16 }, vx = 34, vy = -3, s = 1.0 },
+	frost = { anim = "fx_dot", n = 20, w = 3, h = 3, tint = { 0.92, 0.97, 1.0, 0.75 }, vx = 8, vy = -24, s = 1.0 },
+	volcano = { anim = "fx_spark", n = 16, w = 3, h = 3, tint = { 1.0, 0.55, 0.18, 0.85 }, vx = 5, vy = 26, s = 1.0 },
+	sky = { anim = "fx_cloud", n = 7, w = 90, h = 34, tint = { 1.0, 1.0, 1.0, 0.12 }, vx = 14, vy = 1, s = 1.0 },
+	night = { anim = "fx_glow", n = 14, w = 5, h = 5, tint = { 1.0, 0.92, 0.55, 0.7 }, vx = 5, vy = 3, s = 1.0 },
+}
+
+function M.spawn_ambient(self, biome_id)
+	local b = self.battle
+	local cfg = AMBIENT[biome_id] or AMBIENT.meadow
+	for i = 1, cfg.n do
+		local s = 0.65 + math.random() * 0.8
+		local x = -40 + math.random() * 1360
+		local y = 80 + math.random() * 640
+		local tint = vmath.vector4(cfg.tint[1], cfg.tint[2], cfg.tint[3], cfg.tint[4])
+		local id, url = add_sprite(self, cfg.anim, x, y, -0.58, cfg.w * s, cfg.h * s, tint, math.random() * 360, false)
+		local bw, bh = base_size(cfg.anim, cfg.w, cfg.h)
+		table.insert(b.ambient, {
+			id = id, url = url, x = x, y = y,
+			vx = cfg.vx * (0.55 + math.random() * 0.9),
+			vy = cfg.vy * (0.55 + math.random() * 0.9),
+			sx = (cfg.w * s) / bw, sy = (cfg.h * s) / bh,
+			phase = math.random() * 6.28,
+			tint = tint,
+			flicker = (biome_id == "volcano" or biome_id == "night"),
+		})
+	end
+end
+
+function M.update_ambient(self, dt)
+	local b = self.battle
+	for _, p in ipairs(b.ambient or {}) do
+		p.phase = p.phase + dt
+		p.x = p.x + (p.vx + math.sin(p.phase * 1.7) * 6) * dt
+		p.y = p.y + p.vy * dt
+		if p.x < -60 then p.x = 1340 elseif p.x > 1340 then p.x = -60 end
+		if p.y < -60 then p.y = 780 elseif p.y > 780 then p.y = -60 end
+		local k = 0.85 + 0.15 * math.sin(p.phase * 2.3)
+		go.set_position(vmath.vector3(p.x, p.y, -0.58), p.id)
+		go.set_scale(vmath.vector3(p.sx * k, p.sy * k, 1), p.id)
+		if p.flicker then
+			local a = p.tint.w * (0.7 + 0.3 * math.sin(p.phase * 5.1))
+			go.set(p.url, "tint", vmath.vector4(p.tint.x, p.tint.y, p.tint.z, a))
+		end
 	end
 end
 
@@ -289,6 +346,12 @@ function M.start_battle(self, level_index, endless)
 	b.hill = nil
 	b.hazards = {}
 	b.wind_fx = {}
+	b.ambient = {}
+	b.ad_pending = false
+	b.ad_action = nil
+	b.gameplay_started = false
+	b.ever_played = false
+	b.run = b.run or perks_db.new_run()
 
 	for _, id in ipairs(b.ids) do
 		go.delete(id)
@@ -351,9 +414,11 @@ function M.start_battle(self, level_index, endless)
 		M.spawn_gate(self, g.type, g.x, g.y)
 	end
 	M.apply_biome(self, level.biome)
+	M.spawn_ambient(self, level.biome)
 	M.spawn_hazards(self, level)
 	M.apply_run(self)
-	if not b.endless_mode then
+	if not b.endless_mode and not b.hotseat_mode then
+		progress.set_current_level(level.id)
 		progress.set_best_level(level.id)
 	end
 
@@ -369,7 +434,6 @@ function M.start_battle(self, level_index, endless)
 		M.banner(self, i18n.t("level") .. " " .. tostring(level.id))
 	end
 	audio.music("music_battle")
-	poki.gameplay_start()
 end
 
 function M.apply_run(self)
@@ -611,20 +675,15 @@ function M.update_hud(self)
 	for _, u in ipairs(list) do
 		table.insert(rows, {
 			role = u.role,
-			label = units_db.get(u.role).label,
+			label = i18n.t("unit_" .. tostring(u.role)),
 			alive = u.alive,
 			cooldown = u.cooldown,
 			selected = (list[selected] == u),
 		})
 	end
-	local level_name = b.level and b.level.name or ""
 	local level_id = b.level and b.level.id or 1
 	if b.endless_mode then
 		level_id = 0
-		level_name = i18n.t("wave") .. " " .. tostring(b.wave or 1)
-		if b.level and b.level.boss then
-			level_name = level_name .. " · " .. i18n.t("boss")
-		end
 	end
 	msg.post("/gui_hud#gui", "hud_state", {
 		turn = b.turn,
@@ -636,7 +695,6 @@ function M.update_hud(self)
 		units = rows,
 		state = b.state,
 		level_id = level_id,
-		level_name = level_name,
 	})
 end
 
@@ -1422,10 +1480,68 @@ function M.release_aim(self)
 end
 
 -- ------------------------------------------------------------------ input
+local function begin_gameplay(self)
+	local b = self.battle
+	b.ever_played = true
+	if not b.gameplay_started then
+		b.gameplay_started = true
+		poki.gameplay_start()
+	end
+end
+
+-- Runs `action` (return to gameplay) after an interstitial when the SDK takes one.
+-- When there is no SDK/ad the action runs immediately. The caller must already have
+-- stopped gameplay before asking for a break.
+function M.run_with_ad(self, action)
+	local b = self.battle
+	if b.ad_pending then return false end
+	poki.gameplay_stop()
+	if not b.ever_played then
+		action()
+		b.ever_played = true
+		b.gameplay_started = true
+		poki.gameplay_start()
+		return false
+	end
+	if poki.commercial_break() then
+		b.ad_pending = true
+		b.ad_action = action
+		audio.set_ad_mute(true)
+		return true
+	end
+	action()
+	b.ever_played = true
+	b.gameplay_started = true
+	poki.gameplay_start()
+	return false
+end
+
+function M.on_focus(self, focused)
+	local b = self.battle
+	if focused then return end
+	if b.paused or b.ad_pending or b.state == "over" or b.state == "perk" then return end
+	M.toggle_pause(self)
+end
+
 function M.on_input(self, action_id, action)
 	local b = self.battle
+	if poki.ad_active() or b.ad_pending then return true end
 	if IS_DEBUG and action_id == hash("debug_ad") and action.pressed then
 		if poki.commercial_break() then audio.set_ad_mute(true) end
+		return true
+	end
+	if IS_DEBUG and action_id == hash("debug_reset") and action.pressed then
+		progress.reset()
+		b.run = perks_db.new_run()
+		b.hotseat_mode = false
+		b.endless_mode = false
+		M.start_battle(self, 1)
+		return true
+	end
+	if IS_DEBUG and action_id == hash("debug_hotseat") and action.pressed then
+		if not b.hotseat_mode then
+			M.on_message(self, hash("toggle_hotseat"), {}, nil)
+		end
 		return true
 	end
 	if IS_DEBUG and action_id == hash("debug_lose") and action.pressed then
@@ -1445,10 +1561,10 @@ function M.on_input(self, action_id, action)
 		return true
 	end
 	if b.paused or b.state == "over" then return false end
-	if action_id == hash("unit_1") and action.pressed then M.select_unit(self, 1) return true end
-	if action_id == hash("unit_2") and action.pressed then M.select_unit(self, 2) return true end
-	if action_id == hash("unit_3") and action.pressed then M.select_unit(self, 3) return true end
-	if action_id == hash("unit_4") and action.pressed then M.select_unit(self, 4) return true end
+	if action_id == hash("unit_1") and action.pressed then begin_gameplay(self) M.select_unit(self, 1) return true end
+	if action_id == hash("unit_2") and action.pressed then begin_gameplay(self) M.select_unit(self, 2) return true end
+	if action_id == hash("unit_3") and action.pressed then begin_gameplay(self) M.select_unit(self, 3) return true end
+	if action_id == hash("unit_4") and action.pressed then begin_gameplay(self) M.select_unit(self, 4) return true end
 	if IS_DEBUG and action_id == hash("debug_b") and action.pressed then
 		for _, u in ipairs(b.enemy.units) do M.kill_unit(self, u) end
 		M.finish(self, true)
@@ -1470,6 +1586,7 @@ function M.on_input(self, action_id, action)
 		if action.pressed and b.state == "aim" then
 			local u = M.current_unit(self)
 			if u and u.alive then
+				begin_gameplay(self)
 				b.aiming = true
 				b.aim_sx, b.aim_sy = action.x, action.y
 				b.aim_cx, b.aim_cy = action.x, action.y
@@ -1822,7 +1939,9 @@ function M.finish(self, win)
 			if b.endless_mode then
 				progress.set_best_wave(b.wave or 1)
 			else
-				progress.set_best_level(math.min(levels_db.count(), level_id + 1))
+				local next_level = math.min(levels_db.count(), level_id + 1)
+				progress.set_current_level(next_level)
+				progress.set_best_level(next_level)
 				progress.set_stars(level_id, stars)
 			end
 			msg.post("/gui_hud#gui", "hud_gold", { gold = progress.gold(), gain = gain })
@@ -1830,13 +1949,21 @@ function M.finish(self, win)
 		end
 		b.last_gain = gain
 		b.campaign_complete = (not b.hotseat_mode and not b.endless_mode and b.level and level_id >= levels_db.count()) or false
+		if b.campaign_complete then
+			progress.set_campaign_complete(true)
+		end
 		if not b.hotseat_mode and (b.endless_mode or (b.level and level_id < levels_db.count())) then
 			local offers = perks_db.random_three()
 			b.perk_offers = offers
 			b.state = "perk"
 			local payload = {}
 			for i, p in ipairs(offers) do
-				payload[i] = { name = perks_db.name(p), desc = perks_db.desc(p) }
+				payload[i] = {
+					id = p.id,
+					icon = perks_db.icon(p),
+					name = perks_db.name(p),
+					desc = perks_db.desc(p),
+				}
 			end
 			msg.post("/gui_hud#gui", "show_perks", {
 				offers = payload,
@@ -1847,8 +1974,6 @@ function M.finish(self, win)
 			})
 			audio.music("music_menu")
 			M.update_hud(self)
-			poki.maybe_commercial(b.time)
-			if poki.ad_active() then audio.set_ad_mute(true) end
 			return
 		end
 	else
@@ -1868,10 +1993,6 @@ function M.finish(self, win)
 		gain = gain,
 	})
 	M.update_hud(self)
-	if win then
-		poki.maybe_commercial(b.time)
-		if poki.ad_active() then audio.set_ad_mute(true) end
-	end
 end
 
 function M.check_win(self)
@@ -1889,14 +2010,23 @@ end
 
 function M.toggle_pause(self)
 	local b = self.battle
-	if b.state == "over" or b.state == "perk" then return end
-	b.paused = not b.paused
+	if b.state == "over" or b.state == "perk" or b.ad_pending then return end
 	if b.paused then
-		poki.gameplay_stop()
+		local function resume()
+			b.paused = false
+			b.gameplay_started = false
+			msg.post("/gui_hud#gui", "pause_changed", { paused = false })
+		end
+		if b.ever_played then
+			M.run_with_ad(self, resume)
+		else
+			resume()
+		end
 	else
-		poki.gameplay_start()
+		b.paused = true
+		poki.gameplay_stop()
+		msg.post("/gui_hud#gui", "pause_changed", { paused = true })
 	end
-	msg.post("/gui_hud#gui", "pause_changed", { paused = b.paused })
 end
 
 function M.update_state(self, dt)
@@ -1944,8 +2074,17 @@ function M.update(self, dt)
 	local ad = poki.update(dt)
 	if ad == "ad_end" then
 		audio.set_ad_mute(false)
+		local action = b.ad_action
+		b.ad_action = nil
+		b.ad_pending = false
+		if action then
+			action()
+			b.ever_played = true
+			b.gameplay_started = true
+			poki.gameplay_start()
+		end
 	end
-	if b.paused then return end
+	if b.paused or b.ad_pending or poki.ad_active() then return end
 	if b.slowmo and b.slowmo > 0 then
 		b.slowmo = math.max(0, b.slowmo - dt)
 		dt = dt * 0.3
@@ -1957,6 +2096,7 @@ function M.update(self, dt)
 		return
 	end
 	M.update_gates(self, dt)
+	M.update_ambient(self, dt)
 	for _, w in ipairs(b.wind_fx or {}) do
 		w.x = w.x + (b.wind or 0) * dt * 0.55
 		if w.x > 1340 then w.x = -60 elseif w.x < -60 then w.x = 1340 end
@@ -2039,35 +2179,48 @@ function M.init(self)
 		slowmo = 0,
 		time = 0,
 	}
+	local saved_perks = progress.run_perks()
+	if #saved_perks > 0 then
+		self.battle.run = perks_db.from_ids(saved_perks)
+	end
 	M.build_arena(self)
 	M.build_pools(self)
-	M.start_battle(self)
+	M.start_battle(self, progress.current_level())
 end
 
 function M.on_message(self, message_id, message, sender)
 	local b = self.battle
 	if message_id == hash("select_unit") then
+		begin_gameplay(self)
 		M.select_unit(self, message.index or 1)
 	elseif message_id == hash("toggle_pause") then
 		M.toggle_pause(self)
 	elseif message_id == hash("restart_battle") then
-		if b.endless_mode then
+		local target = b.endless_mode and 1 or (b.campaign_complete and 1 or (b.level_index or 1))
+		if b.endless_mode or b.campaign_complete then
 			b.run = perks_db.new_run()
-			M.start_battle(self, 1, true)
-		elseif b.campaign_complete then
-			b.run = perks_db.new_run()
+			progress.set_run_perks({})
+			if b.campaign_complete then progress.begin_new_run() end
 			b.campaign_complete = false
-			M.start_battle(self, 1)
-		else
-			M.start_battle(self, b.level_index)
 		end
+		M.run_with_ad(self, function() M.start_battle(self, target, b.endless_mode) end)
 	elseif message_id == hash("next_battle") then
-		M.start_battle(self, (b.level_index % levels_db.count()) + 1)
+		local target = (b.level_index % levels_db.count()) + 1
+		M.run_with_ad(self, function() M.start_battle(self, target) end)
+	elseif message_id == hash("start_level") then
+		local target = math.max(1, math.min(levels_db.count(), tonumber(message.level) or 1))
+		b.endless_mode = false
+		b.hotseat_mode = false
+		b.wave = 0
+		b.paused = false
+		b.campaign_complete = false
+		M.run_with_ad(self, function() M.start_battle(self, target) end)
 	elseif message_id == hash("start_endless") then
 		b.run = perks_db.new_run()
 		b.hotseat_mode = false
 		b.paused = false
-		M.start_battle(self, 1, true)
+		b.endless_mode = true
+		M.run_with_ad(self, function() M.start_battle(self, 1, true) end)
 	elseif message_id == hash("toggle_music") then
 		local on = progress.setting("music") == 0
 		progress.set_setting("music", on)
@@ -2082,22 +2235,34 @@ function M.on_message(self, message_id, message, sender)
 			if p then
 				p.apply(b.run)
 				table.insert(b.run.perks, p.id)
+				if not b.endless_mode and not b.hotseat_mode then
+					progress.set_run_perks(b.run.perks)
+				end
 			end
 			b.perk_offers = nil
 			if b.endless_mode then
-				M.start_battle(self, (b.wave or 1) + 1, true)
+				local target = (b.wave or 1) + 1
+				M.run_with_ad(self, function() M.start_battle(self, target, true) end)
 			else
-				M.start_battle(self, (b.level_index % levels_db.count()) + 1)
+				local target = (b.level_index % levels_db.count()) + 1
+				M.run_with_ad(self, function() M.start_battle(self, target) end)
 			end
 		end
 	elseif message_id == hash("toggle_hotseat") then
 		local target = b.endless_mode and 1 or (b.level_index or 1)
-		b.hotseat_mode = not b.hotseat_mode
-		if b.hotseat_mode then b.run = perks_db.new_run() end
+		if not b.hotseat_mode then
+			b.campaign_run = b.endless_mode and nil or b.run
+			b.hotseat_mode = true
+			b.run = perks_db.new_run()
+		else
+			b.hotseat_mode = false
+			b.run = b.campaign_run or perks_db.new_run()
+			b.campaign_run = nil
+		end
 		b.endless_mode = false
 		b.wave = 0
 		b.paused = false
-		M.start_battle(self, target)
+		M.run_with_ad(self, function() M.start_battle(self, target) end)
 	elseif message_id == hash("hud_ready") then
 		M.update_hud(self)
 	end

@@ -49,7 +49,9 @@ try {
     if (-not $index) {
         throw "Build finished but index.html was not found under $outDir"
     }
-    & node (Join-Path $root "tools\patch_bundle.js") $index.DirectoryName
+    $patchArgs = @((Join-Path $root "tools\patch_bundle.js"), $index.DirectoryName)
+    if ($Variant -eq "release") { $patchArgs += "--release" }
+    & node @patchArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Web bundle patch failed with exit code $LASTEXITCODE"
     }

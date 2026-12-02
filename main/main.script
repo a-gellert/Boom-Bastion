@@ -16,11 +16,24 @@ function init(self)
 	msg.post(".", "acquire_input_focus")
 
 	progress.load()
+	poki.init()
+	local saved_lang = progress.language()
+	if saved_lang ~= "" then
+		i18n.set_language(saved_lang)
+	else
+		local poki_lang = poki.get_language()
+		if poki_lang ~= "" then
+			i18n.set_language(poki_lang)
+		else
+			i18n.detect_language()
+		end
+	end
 	audio.set_volume("music", progress.setting("music") == 1 and 1.0 or 0.0)
 	audio.set_volume("sfx", progress.setting("sfx") == 1 and 1.0 or 0.0)
 	audio.init()
-	i18n.detect_language()
-	poki.init()
+	audio.set_focus_listener(function(focused)
+		if self.battle then battle.on_focus(self, focused) end
+	end)
 
 	camera.init()
 	camera.reset(constants.SCREEN_WIDTH * 0.5, constants.SCREEN_HEIGHT * 0.5)
@@ -28,9 +41,8 @@ function init(self)
 	battle.init(self)
 
 	audio.on_game_loaded()
-	audio.music("music_battle")
-
-	constants.log("boot ok · lang=" .. i18n.current_lang .. " · battle M5")
+	poki.game_loading_finished()
+	msg.post("/gui_hud#gui", "language_changed")
 end
 
 function update(self, dt)

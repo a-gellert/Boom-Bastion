@@ -7,7 +7,8 @@
 param(
     [string]$Captures = "captures\store",
     [string]$Out = "store",
-    [string]$KeyArt = "captures\store\clean_night_1280x720.png"
+    [string]$KeyArt = "captures\store\clean_night_1280x720.png",
+    [string]$ThumbArt = "captures\store\thumb_action_1280x720.png"
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,13 +27,17 @@ $shots = @(
     @{ src = "04_night_boss_1280x720.png"; dst = "04_night_boss.png" },
     @{ src = "05_hotseat_1280x720.png"; dst = "05_hotseat.png" },
     @{ src = "06_endless_boss_1280x720.png"; dst = "06_endless_boss.png" },
-    @{ src = "07_meta_1280x720.png"; dst = "07_meta.png" }
+    @{ src = "07_meta_1280x720.png"; dst = "07_meta.png" },
+    @{ src = "08_levels_1280x720.png"; dst = "08_levels.png" },
+    @{ src = "09_credits_1280x720.png"; dst = "09_credits.png" }
 )
 foreach ($s in $shots) {
     $from = Join-Path $captures $s.src
     if (-not (Test-Path $from)) { throw "Missing capture: $from" }
     Copy-Item $from (Join-Path $shotsDir $s.dst) -Force
 }
+& (Join-Path $PSScriptRoot "gen_brand.ps1") -Source $KeyArt -ThumbSource $ThumbArt -Out $store -Icon "main\assets\icon.png"
+if (-not $?) { throw "brand generation failed" }
 Copy-Item (Join-Path $root "main\assets\icon.png") (Join-Path $store "icon.png") -Force
 
 # ---------------------------------------------------------------- key art

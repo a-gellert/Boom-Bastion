@@ -12,7 +12,7 @@ high_dpi = 1
 
 [project]
 title = Bastion Blast
-version = 0.1.0
+version = 1.0.0
 
 [graphics]
 opengl_version_hint = 42
@@ -30,10 +30,15 @@ max_sound_sources = 32
 max_component_count = 48
 
 [html5]
-scale_mode = stretch
+scale_mode = fit
+max_pixel_ratio = 1.5
+splash_image = /main/assets/splash.png
 wasm_streaming = 1
 show_fullscreen_button = 0
 show_made_with_defold = 0
+
+[gui]
+safe_area_mode = both
 
 [sdk]
 target = mock

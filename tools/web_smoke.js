@@ -129,6 +129,7 @@ srv.listen(PORT, '127.0.0.1', async () => {
 
   let msgId = 0;
   let errors = 0;
+  let screencast = null;
   const cdp = (method, params = {}) => new Promise(res => {
     const id = ++msgId;
     const onMsg = ev => {
@@ -140,6 +141,14 @@ srv.listen(PORT, '127.0.0.1', async () => {
   });
   ws.addEventListener('message', ev => {
     const d = JSON.parse(ev.data);
+    if (d.method === 'Page.screencastFrame') {
+      if (screencast) {
+        const p = path.join(OUT, `${screencast.name}_${String(screencast.n++).padStart(4, '0')}.jpg`);
+        fs.writeFileSync(p, Buffer.from(d.params.data, 'base64'));
+      }
+      ws.send(JSON.stringify({ id: ++msgId, method: 'Page.screencastFrameAck', params: { sessionId: d.params.sessionId } }));
+      return;
+    }
     if (d.method === 'Runtime.consoleAPICalled') {
       const line = d.params.args.map(a => a.value !== undefined ? a.value : a.description).join(' ');
       if (/ERROR:SCRIPT|ERROR:GAMEOBJECT|ERROR:GUI|ERROR:ENGINE|stack traceback|attempt to (index|call|perform|compare|concatenate)/.test(line)) {
@@ -155,6 +164,7 @@ srv.listen(PORT, '127.0.0.1', async () => {
 
   await new Promise(r => ws.addEventListener('open', r));
   await cdp('Runtime.enable');
+  await cdp('Page.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: VW, height: VH, deviceScaleFactor: 1, mobile: false });
 
   const shot = async name => {
@@ -170,7 +180,7 @@ srv.listen(PORT, '127.0.0.1', async () => {
   const mouse = (type, x, y) => cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   const KEYS = {
     Escape: 27, Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13,
-    F7: 118, F8: 119, F9: 120, F10: 121, KeyQ: 81, KeyA: 65, KeyD: 68, KeyW: 87, Digit1: 49, Digit2: 50, Backspace: 8,
+    F6: 117, F7: 118, F8: 119, F9: 120, F10: 121, KeyQ: 81, KeyA: 65, KeyD: 68, KeyW: 87, Digit1: 49, Digit2: 50, Backspace: 8,
   };
   const key = async (name, type) => {
     const code = KEYS[name] || name.toUpperCase().charCodeAt(0);
@@ -229,6 +239,22 @@ srv.listen(PORT, '127.0.0.1', async () => {
         const ms = Number(arg) || 2000;
         const v = await evalJs(`new Promise(resolve => { let n = 0; const t0 = performance.now(); function f(){ n++; if (performance.now() - t0 < ${ms}) requestAnimationFrame(f); else resolve(n / ((performance.now() - t0) / 1000)); } requestAnimationFrame(f); })`);
         console.log('fps:', typeof v === 'number' ? v.toFixed(1) : v);
+      } else if (cmd === 'screencast') {
+        const [name, secs] = arg.split(',');
+        screencast = { name: name || 'cast', n: 0 };
+        await cdp('Page.startScreencast', { format: 'jpeg', quality: 82, maxWidth: VW, maxHeight: VH, everyNthFrame: 1 });
+        await sleep((Number(secs) || 4) * 1000);
+        await cdp('Page.stopScreencast');
+        console.log('screencast:', screencast.name, screencast.n, 'frames');
+        screencast = null;
+      } else if (cmd === 'startcast') {
+        screencast = { name: arg || 'cast', n: 0 };
+        await cdp('Page.startScreencast', { format: 'jpeg', quality: 82, maxWidth: VW, maxHeight: VH, everyNthFrame: 1 });
+        console.log('screencast: start', screencast.name);
+      } else if (cmd === 'stopcast') {
+        await cdp('Page.stopScreencast');
+        if (screencast) console.log('screencast:', screencast.name, screencast.n, 'frames');
+        screencast = null;
       } else if (cmd === 'hide') console.log('visibility:', await setHidden(true));
       else if (cmd === 'show') console.log('visibility:', await setHidden(false));
       else if (cmd === 'js') console.log(`js ${arg} =>`, JSON.stringify(await evalJs(arg)));
