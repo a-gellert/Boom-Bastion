@@ -31,6 +31,52 @@ if (!Number.isFinite(VW) || !Number.isFinite(VH)) {
 }
 const PORT = 8760 + Math.floor(Math.random() * 400);
 const DBG_PORT = 9360 + Math.floor(Math.random() * 400);
+
+// Served instead of the real Poki CDN script when --poki=1 is passed. The
+// extension's HTML5 template calls poki_sdk_loaded() from the tag's onload, so
+// init/gameLoadingFinished/gameplay flow can be verified without the network.
+const POKI_MOCK = `(function () {
+  var log = [];
+  window.__pokiLog = log;
+  function note(name, extra) {
+    log.push({ name: name, t: Date.now(), extra: extra || null });
+    if (log.length > 80) log.shift();
+  }
+  window.PokiSDK = {
+    log: log,
+    init: function () { note('init'); return Promise.resolve(); },
+    gameLoadingProgress: function () { note('gameLoadingProgress'); },
+    gameLoadingFinished: function () { note('gameLoadingFinished'); },
+    gameplayStart: function () { note('gameplayStart'); },
+    gameplayStop: function () { note('gameplayStop'); },
+    happyTime: function () { note('happyTime'); },
+    commercialBreak: function (onStart) {
+      note('commercialBreak');
+      if (typeof onStart === 'function') onStart();
+      return new Promise(function (resolve) {
+        setTimeout(function () { note('commercialBreakEnd'); resolve(); }, 450);
+      });
+    },
+    rewardedBreak: function (options) {
+      note('rewardedBreak');
+      if (options && typeof options.onStart === 'function') options.onStart();
+      return Promise.resolve(true);
+    },
+    getLanguage: function () { return 'en'; },
+    measure: function (category, what, action) { note('measure', [category, what, action]); },
+    setDebug: function () {},
+    captureError: function (error) { note('captureError', String(error)); },
+    shareableURL: function () { return Promise.resolve(location.href); },
+    getURLParam: function () { return null; },
+    getDeviceInfo: function () { return { category: 'desktop' }; },
+    movePill: function () {},
+    getUser: function () { return Promise.resolve(null); },
+    getToken: function () { return Promise.resolve(null); },
+    login: function () { return Promise.resolve(); },
+    openExternalLink: function (url) { note('openExternalLink', url); }
+  };
+})();
+`;
 function findPlaywrightChrome() {
   const base = path.join(process.env.LOCALAPPDATA || '', 'ms-playwright');
   if (!base || !fs.existsSync(base)) return null;
@@ -70,9 +116,12 @@ function patchedIndex() {
     html = html.replace(re, `$1\nCUSTOM_PARAMETERS["engine_arguments"] = ${JSON.stringify(args)};`);
   }
   if (opt.poki) {
-    const re = /<\/head>/;
-    if (!re.test(html)) console.error('WARN: </head> not found, Poki mock not injected');
-    html = html.replace(re, '<script>window.BastionPokiTest = true;</script>\n</head>');
+    const re = /<script[^>]*src="[^"]*poki-sdk\.js"[^>]*><\/script>/;
+    if (re.test(html)) {
+      html = html.replace(re, '<script defer src="/__poki-mock.js" onload="poki_sdk_loaded()"></script>');
+    } else {
+      console.error('WARN: Poki SDK script tag not found, Poki mock not injected');
+    }
   }
   if (opt.lang) {
     html = html.replace('<head>', `<head>\n<script>Object.defineProperty(navigator, 'language', { get: function () { return '${opt.lang}'; } });</script>`);
@@ -86,6 +135,11 @@ const MIME = {
 };
 const srv = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
+  if (opt.poki && url === '/__poki-mock.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript' });
+    res.end(POKI_MOCK);
+    return;
+  }
   if (url === '/' || url === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(patchedIndex());

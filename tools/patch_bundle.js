@@ -12,7 +12,6 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const APP = process.argv[2];
-const RELEASE = process.argv.includes('--release');
 if (!APP) {
   console.error('usage: node tools/patch_bundle.js <app_dir> [--release]');
   process.exit(2);
@@ -26,22 +25,13 @@ if (!fs.existsSync(index)) {
 }
 
 const ICON = path.join(ROOT, 'main', 'assets', 'icon.png');
-const POKI = path.join(ROOT, 'tools', 'web', 'poki.js');
 const OFL = path.join(ROOT, 'main', 'assets', 'fonts', 'OFL-Rubik.txt');
-if (!fs.existsSync(ICON) || !fs.existsSync(POKI) || !fs.existsSync(OFL)) {
-  console.error('missing icon, poki bridge or OFL license');
+if (!fs.existsSync(ICON) || !fs.existsSync(OFL)) {
+  console.error('missing icon or OFL license');
   process.exit(1);
 }
 fs.copyFileSync(ICON, path.join(app, 'icon.png'));
 fs.copyFileSync(OFL, path.join(app, 'OFL-Rubik.txt'));
-let pokiSrc = fs.readFileSync(POKI, 'utf8');
-if (RELEASE) {
-  pokiSrc = pokiSrc.replace(
-    'return window.BastionPokiTest === true;',
-    'return false;'
-  );
-}
-fs.writeFileSync(path.join(app, 'poki.js'), pokiSrc);
 
 const MARK = '<!-- bastion-web-meta -->';
 const META = `${MARK}
@@ -65,8 +55,7 @@ body{position:fixed;inset:0;margin:0;}
 #bastion-rotate .title{font-size:24px;font-weight:800;letter-spacing:1px;}
 #bastion-rotate .sub{font-size:13px;color:#c6d4e8;max-width:420px;line-height:1.5;}
 @media (orientation:portrait) and (max-width:900px){#bastion-rotate{display:flex;}}
-</style>
-<script src="poki.js"></script>`;
+</style>`;
 
 let html = fs.readFileSync(index, 'utf8');
 if (!html.includes(MARK)) {
@@ -98,4 +87,4 @@ if (!html.includes(ROTATE_MARK)) {
 }
 fs.writeFileSync(index, html);
 
-console.log('WEB PATCH OK (icon, OFL, favicon, meta, layout, poki bridge)');
+console.log('WEB PATCH OK (icon, OFL, favicon, meta, layout)');

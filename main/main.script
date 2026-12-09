@@ -13,6 +13,12 @@ function init(self)
 	math.randomseed(os.time())
 	math.random(); math.random()
 
+	-- The bundle folder uses the punctuation-free project title so the Poki
+	-- bundler can find it; keep the pretty native window title.
+	if window and window.set_title then
+		window.set_title("Bastion Blast")
+	end
+
 	msg.post(".", "acquire_input_focus")
 
 	progress.load()
@@ -41,7 +47,6 @@ function init(self)
 	battle.init(self)
 
 	audio.on_game_loaded()
-	poki.game_loading_finished()
 	msg.post("/gui_hud#gui", "language_changed")
 end
 

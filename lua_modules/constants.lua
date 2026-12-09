@@ -57,10 +57,11 @@ M.ROOM_CELLS = 4
 M.CASTLE_BOTTOM = 200
 M.PLAYER_X0 = 20
 M.ENEMY_X0 = 948
-M.PLAYER_TILT = math.rad(-1)
-M.ENEMY_TILT = math.rad(2.2)
-M.UNIT_SIZE = 52
-M.UNIT_HIT_R = 20
+-- Castles are static bases: no tilt and no room collapse in the simplified web build.
+M.PLAYER_TILT = 0
+M.ENEMY_TILT = 0
+M.UNIT_SIZE = 58
+M.UNIT_HIT_R = 22
 
 M.BRICK_HP = {
 	blue = 40, red = 40, wood = 25, stone = 55, steel = 90, barrel = 15,

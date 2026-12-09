@@ -1,25 +1,27 @@
 -- lua_modules/poki.lua
--- Optional Poki SDK bridge. The web bundle ships tools/web/poki.js, which loads the
--- official SDK only on Poki hosts; everywhere else every call is a no-op.
--- Keep this module dependency-free: it must also run in the native editor.
+-- Thin wrapper around the official Defold Poki SDK extension (extension-poki-sdk).
+-- The extension ships the HTML5 template that loads and initialises PokiSDK and
+-- fires gameLoadingFinished; this module only owns the gameplay events and ads.
+--
+-- poki_sdk exists only in HTML5 builds, so every call is a no-op in the editor
+-- and on native targets (guard with `html5` as the extension docs recommend).
 --
 -- Event order is the one Poki expects:
---   gameLoadingFinished -> (first input) gameplayStart
---   pause/level end -> gameplayStop -> commercialBreak -> gameplayStart
+--   gameLoadingFinished (HTML5 template) -> first input gameplay_start
+--   pause/level end -> gameplay_stop -> commercial_break -> gameplay_start
 -- Never send SDK events while an ad is playing.
 
 local M = {}
 
 local available = false
-local checked = false
-local loading_sent = false
-local loading_requested = false
-local gameplay_wanted = false
-local gameplay_active = false
+local started = false
 local in_ad = false
-local ad_poll = 0
-local check_timer = 0
-local recheck_left = 20
+local ad_finished = false
+
+local function sdk()
+	if html5 and poki_sdk then return poki_sdk end
+	return nil
+end
 
 local function js(code)
 	if not (html5 and html5.run) then return nil end
@@ -28,39 +30,8 @@ local function js(code)
 	return nil
 end
 
-local function sdk_available()
-	local res = js("(window.BastionPoki && window.BastionPoki.available && window.BastionPoki.available()) ? 1 : 0")
-	return res == "1" or res == "true"
-end
-
-local function send_loading()
-	if loading_sent then return end
-	loading_sent = true
-	js("window.BastionPoki.gameLoadingFinished && window.BastionPoki.gameLoadingFinished()")
-end
-
-local function send_start()
-	if gameplay_active or in_ad then return end
-	gameplay_active = true
-	js("window.BastionPoki.gameplayStart && window.BastionPoki.gameplayStart()")
-end
-
-local function send_stop()
-	if not gameplay_active then return end
-	gameplay_active = false
-	js("window.BastionPoki.gameplayStop && window.BastionPoki.gameplayStop()")
-end
-
-local function detect()
-	available = sdk_available()
-	checked = true
-	if not available then return end
-	if loading_requested then send_loading() end
-	if gameplay_wanted then send_start() end
-end
-
 function M.init()
-	detect()
+	available = sdk() ~= nil
 end
 
 function M.available()
@@ -68,47 +39,50 @@ function M.available()
 end
 
 function M.get_language()
-	local res = js("window.BastionPoki && window.BastionPoki.getLanguage ? window.BastionPoki.getLanguage() : ''")
+	local res = js("(function(){try{var l=(window.PokiSDK&&PokiSDK.getLanguage)?PokiSDK.getLanguage():'';if(!l&&navigator&&navigator.language)l=navigator.language;return String(l||'');}catch(e){return '';}})()")
 	if type(res) == "string" and #res >= 2 then
 		return string.lower(string.sub(res, 1, 2))
 	end
 	return ""
 end
 
-function M.game_loading_finished()
-	loading_requested = true
-	if available then send_loading() end
-end
-
 function M.gameplay_start()
-	gameplay_wanted = true
-	if available then send_start() end
+	if not available or started or in_ad then return end
+	started = true
+	sdk().gameplay_start()
 end
 
 function M.gameplay_stop()
-	gameplay_wanted = false
-	if available and not in_ad then send_stop() end
+	if not available or not started then return end
+	started = false
+	sdk().gameplay_stop()
 end
 
 function M.happy_time()
-	if available and not in_ad then
-		js("window.BastionPoki.happyTime && window.BastionPoki.happyTime()")
-	end
+	if not available or in_ad then return end
+	js("window.PokiSDK && PokiSDK.happyTime && PokiSDK.happyTime()")
 end
 
--- Starts an interstitial break. Returns true when the SDK accepted it; the caller
--- must wait for update() to return "ad_end" before resuming.
+-- Requests an interstitial at a natural stop. Returns true when a break was
+-- requested; update() then returns "ad_end" once Poki resolves it. The caller
+-- has already stopped gameplay (and must not send SDK events while the ad runs).
 function M.commercial_break()
 	if not available or in_ad then return false end
-	send_stop()
-	local res = js("window.BastionPoki.commercialBreak ? (window.BastionPoki.commercialBreak() ? 1 : 0) : 0")
-	if res == "1" or res == "true" then
-		in_ad = true
-		ad_poll = 0
-		-- Poki wants gameplayStop before a break; the caller has already sent it.
-		return true
+	local p = sdk()
+	M.gameplay_stop()
+	in_ad = true
+	local ok = pcall(p.commercial_break, function(a, b)
+		local status = (type(b) == "number") and b or a
+		if status == p.COMMERCIAL_BREAK_SUCCESS then
+			in_ad = false
+			ad_finished = true
+		end
+	end)
+	if not ok then
+		in_ad = false
+		return false
 	end
-	return false
+	return true
 end
 
 function M.ad_active()
@@ -116,24 +90,9 @@ function M.ad_active()
 end
 
 function M.update(dt)
-	if not checked or (not available and recheck_left > 0) then
-		check_timer = check_timer + dt
-		if check_timer >= 1 then
-			check_timer = 0
-			recheck_left = recheck_left - 1
-			detect()
-		end
-	end
-	if in_ad then
-		ad_poll = ad_poll + dt
-		if ad_poll >= 0.25 then
-			ad_poll = 0
-			local res = js("(window.BastionPoki && window.BastionPoki.adActive && window.BastionPoki.adActive()) ? 1 : 0")
-			if res ~= "1" then
-				in_ad = false
-				return "ad_end"
-			end
-		end
+	if ad_finished then
+		ad_finished = false
+		return "ad_end"
 	end
 	return nil
 end

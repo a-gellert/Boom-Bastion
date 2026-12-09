@@ -67,9 +67,10 @@ thumbnail (`store/thumbnail_animated.mp4`).
 
 Open <http://127.0.0.1:8080/>.
 
-Every build runs `tools/patch_bundle.js`: it copies the app icon, OFL license and `poki.js`,
-then injects favicon, theme, Open Graph tags, the dark responsive layout, the portrait rotate
-screen and the Poki SDK loader into Defold's `index.html`.
+Every build runs `tools/patch_bundle.js`: it copies the app icon and OFL license, then injects
+favicon, theme, Open Graph tags, the dark responsive layout and the portrait rotate screen into
+Defold's `index.html`. Poki itself comes from the official `extension-poki-sdk` dependency, whose
+HTML5 template loads the SDK and reports `gameLoadingFinished`.
 
 Headless smoke test (loads the build in Edge/Chrome, counts Lua/JS errors, saves screenshots):
 
@@ -77,6 +78,15 @@ Headless smoke test (loads the build in Edge/Chrome, counts Lua/JS errors, saves
 powershell -ExecutionPolicy Bypass -File tools/smoke.ps1 -Steps "wait:6;shot:boot;fps:2000"
 powershell -ExecutionPolicy Bypass -File tools/smoke.ps1 -Poki -Steps "wait:4;key:F7;wait:1;shot:ad"
 ```
+
+Chunk destruction lab (two-level 6×6 grid on a solid island):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/smoke.ps1 -Cfg "bastion.lab=1" -Steps "wait:8;shot:lab;click:720,282;wait:1;shot:mono"
+```
+
+Or set `bastion.lab = 1` under `[bastion]` in `game.project` and run `tools/serve.ps1`.
+Click the room, monolith and crystal to carve chunks; the island stays solid.
 
 Art is generated: `node tools/gen_sprites.js` writes the PNGs, `main/assets/game.atlas`,
 `lua_modules/art_sizes.lua` and a contact sheet at `captures/art_sheet.png`.
@@ -115,13 +125,13 @@ lua_modules/
   ballistics.lua  ai.lua     flight, preview, bot solutions
   units_db.lua  levels_db.lua  biomes_db.lua  perks_db.lua
   progress.lua               gold, meta, stars, best wave, run perks, language, sys.save
-  poki.lua                   Poki SDK bridge with the required event order
+  poki.lua                   Poki gameplay/ad events over extension-poki-sdk
   levels_db.lua              thirty campaign levels + endless generator
   constants.lua  camera_controller.lua  i18n.lua  audio.lua
 input/game.input_binding     touch, Esc, units 1-4, debug keys
 tools/                       build / serve / smoke / procedural art
-  patch_bundle.js            icon, favicon, meta, layout, rotate screen, Poki bridge
-  web/poki.js                browser-side Poki bridge with a headless mock
+  patch_bundle.js            icon, favicon, meta, layout, rotate screen
+  web_smoke.js               headless browser checks; -Poki serves a local PokiSDK mock
   gen_brand.ps1              icon + 1024 square static thumbnail from a clean capture
   gen_video.ps1              screencast + ffmpeg 1080x1080 animated thumbnail
   gen_store.ps1              store screenshots + key art + brand

@@ -118,41 +118,63 @@ function init(self)
 	self.hand_on = false
 	self.hand_t = 0
 
-	-- coins / pause
-	self.coin_pill = icon("ui_pill", 100, 686, 132, 46)
-	slice9(self.coin_pill, 14)
-	self.coin_icon = icon("ui_coin", 52, 686, 30, 30)
-	self.coins = label("body", tostring(self.gold), 108, 686, CREAM)
+	-- coins / pause (matching dark slate-navy HUD chrome)
+	self.coin_pill = icon("ui_pill_dark", 90, 688, 124, 42)
+	slice9(self.coin_pill, 12)
+	self.coin_icon = icon("ui_coin", 46, 688, 28, 28)
+	self.coins = label("body", tostring(self.gold), 98, 688, WHITE)
 
-	self.pause_btn = icon("ui_btn_dark", 1230, 686, 86, 86)
-	slice9(self.pause_btn, 14)
-	self.pause_icon = icon("ui_pause", 1230, 686, 40, 40)
+	self.pause_btn = icon("ui_btn_dark", 1238, 688, 58, 58)
+	slice9(self.pause_btn, 12)
+	self.pause_icon = icon("ui_pause", 1238, 688, 26, 26)
 
-	-- turn banner
-	self.banner = icon("ui_pill", 640, 686, 390, 58)
-	slice9(self.banner, 14)
-	self.banner_text = label("label", "", 640, 686, GOLD, 0.9)
+	-- unified top VS bar (New Reference)
+	self.vs_bar = icon("ui_vs_bar", 640, 688, 510, 26)
+	slice9(self.vs_bar, 10)
+	self.team_fill = {}
+	self.team_pct = {}
+	for _, side in ipairs({ "player", "enemy" }) do
+		local is_player = (side == "player")
+		local anchor_x = is_player and 622 or 658
+		local fill = icon("white_pixel", anchor_x, 688, 224, 14)
+		gui.set_pivot(fill, is_player and gui.PIVOT_E or gui.PIVOT_W)
+		gui.set_color(fill, is_player and vmath.vector4(0.24, 0.58, 0.98, 1) or vmath.vector4(0.96, 0.30, 0.25, 1))
+		local pct = label("body", "100%", is_player and 362 or 918, 688, SOFT, 0.50)
+		self.team_fill[side] = fill
+		self.team_pct[side] = pct
+	end
+	self.vs_v = label("title", "V", 630, 688, vmath.vector4(0.32, 0.72, 1.0, 1), 0.58)
+	self.vs_s = label("title", "S", 650, 688, vmath.vector4(1.0, 0.34, 0.30, 1), 0.58)
+
+	-- turn banner (floats cleanly below VS bar so VS bar stays visible)
+	self.banner = icon("ui_pill_dark", 640, 636, 330, 48)
+	slice9(self.banner, 12)
+	self.banner_text = label("label", "", 640, 636, GOLD, 0.76)
 	gui.set_enabled(self.banner, false)
 	gui.set_enabled(self.banner_text, false)
 
-	self.hotseat_badge = icon("ui_pill", 640, 646, 120, 38)
+	self.hotseat_badge = icon("ui_pill_dark", 640, 646, 116, 34)
 	slice9(self.hotseat_badge, 12)
-	self.hotseat_txt = label("label", "2P", 640, 646, GOLD, 0.56)
+	self.hotseat_txt = label("label", "2P", 640, 646, GOLD, 0.54)
 	gui.set_enabled(self.hotseat_badge, false)
 	gui.set_enabled(self.hotseat_txt, false)
 
 	self.wind = 0
-	self.wind_pill = icon("ui_pill", 274, 686, 176, 42)
-	slice9(self.wind_pill, 14)
-	self.wind_txt = label("body", "", 274, 686, CREAM, 0.54)
+	self.wind_pill = icon("ui_pill_dark", 240, 688, 140, 38)
+	slice9(self.wind_pill, 12)
+	self.wind_txt = label("body", "", 240, 688, SOFT, 0.50)
 	gui.set_enabled(self.wind_pill, false)
 	gui.set_enabled(self.wind_txt, false)
 
-	self.hint = label("body", i18n.t("hint_aim"), 640, 128, SOFT)
+	self.hint = label("body", i18n.t("hint_aim"), 640, 138, SOFT, 0.78)
 
 	-- tutorial hand (first launch only)
 	self.tutorial_hand = icon("fx_hand", 0, 0, 52, 62)
 	gui.set_enabled(self.tutorial_hand, false)
+
+	-- steel-rimmed unit dock (Reference 1)
+	self.unit_dock = icon("ui_dock", 640, 58, 396, 112)
+	slice9(self.unit_dock, 18)
 
 	-- unit buttons
 	self.unit_bg = {}
@@ -163,18 +185,18 @@ function init(self)
 	self.unit_hp_fill = {}
 	self.unit_cd = {}
 	for i, unit in ipairs(UNIT_SLOTS) do
-		local x = 492 + (i - 1) * 92
-		local bg = icon("ui_btn_dark", x, 66, 88, 88)
+		local x = 502 + (i - 1) * 92
+		local bg = icon("ui_btn_dark", x, 66, 84, 84)
 		slice9(bg, 14)
-		local portrait = icon("portrait_" .. unit, x, 76, 54, 54)
-		local hp_bg = icon("ui_bar_bg", x, 35, 64, 7)
+		local portrait = icon("portrait_" .. unit, x, 75, 56, 56)
+		local hp_bg = icon("ui_bar_bg", x, 35, 62, 7)
 		gui.set_color(hp_bg, vmath.vector4(0.08, 0.10, 0.16, 0.92))
-		local hp_fill = icon("ui_bar_fill", x - 30, 35, 60, 5)
+		local hp_fill = icon("ui_bar_fill", x - 29, 35, 58, 5)
 		gui.set_pivot(hp_fill, gui.PIVOT_W)
 		gui.set_color(hp_fill, vmath.vector4(0.25, 0.85, 0.45, 1))
 		local cd_txt = label("label", "", x, 74, GOLD, 0.95)
 		gui.set_enabled(cd_txt, false)
-		local txt = label("body", i18n.t("unit_" .. unit), x, 13, WHITE, 0.54)
+		local txt = label("body", i18n.t("unit_" .. unit), x, 14, WHITE, 0.52)
 		self.unit_bg[i] = bg
 		self.unit_portrait[i] = portrait
 		self.unit_hp_bg[i] = hp_bg
@@ -443,7 +465,11 @@ local function refresh_wind(self, visible)
 end
 
 local function set_hud_visible(self, visible)
-	for _, n in ipairs({ self.coin_pill, self.coin_icon, self.coins, self.pause_btn, self.pause_icon, self.hint }) do
+	for _, n in ipairs({
+		self.coin_pill, self.coin_icon, self.coins, self.pause_btn, self.pause_icon, self.hint, self.unit_dock,
+		self.vs_bar, self.vs_v, self.vs_s,
+		self.team_fill.player, self.team_fill.enemy, self.team_pct.player, self.team_pct.enemy,
+	}) do
 		gui.set_enabled(n, visible)
 	end
 	gui.set_enabled(self.hotseat_badge, visible and self.hotseat)
@@ -910,6 +936,17 @@ function on_message(self, message_id, message, sender)
 		self.last_state = message.state or "aim"
 		self.wind = message.wind or 0
 		local hud_on = not (self.perks_open or self.result_open)
+		gui.set_enabled(self.unit_dock, hud_on)
+		gui.set_enabled(self.vs_bar, hud_on)
+		gui.set_enabled(self.vs_v, hud_on)
+		gui.set_enabled(self.vs_s, hud_on)
+		for _, team_side in ipairs({ "player", "enemy" }) do
+			local p = math.max(0, math.min(100, tonumber(message[team_side .. "_pct"]) or 100))
+			gui.set_enabled(self.team_fill[team_side], hud_on)
+			gui.set_enabled(self.team_pct[team_side], hud_on)
+			gui.set_scale(self.team_fill[team_side], vmath.vector3(math.max(0.01, p / 100), 1, 1))
+			gui.set_text(self.team_pct[team_side], tostring(math.floor(p + 0.5)) .. "%")
+		end
 		refresh_wind(self, hud_on)
 		gui.set_enabled(self.hotseat_badge, hud_on and self.hotseat)
 		gui.set_enabled(self.hotseat_txt, hud_on and self.hotseat)
@@ -929,8 +966,8 @@ function on_message(self, message_id, message, sender)
 				if row.label then gui.set_text(self.unit_labels[i], row.label) end
 				local cd = row.cooldown or 0
 				local ready = row.alive and cd == 0
-				local alpha = ready and 1 or 0.38
-				gui.play_flipbook(bg, row.selected and "ui_btn_gold" or "ui_btn_dark")
+				local alpha = ready and 1 or 0.42
+				gui.play_flipbook(bg, row.selected and "ui_btn_gold" or (ready and "ui_btn_blue" or "ui_btn_dark"))
 				gui.set_slice9(bg, vmath.vector4(14, 14, 14, 14))
 				gui.set_color(bg, vmath.vector4(1, 1, 1, alpha))
 				gui.set_color(self.unit_portrait[i], vmath.vector4(1, 1, 1, alpha))
@@ -977,9 +1014,9 @@ function on_message(self, message_id, message, sender)
 		gui.set_enabled(self.banner, true)
 		gui.set_enabled(self.banner_text, true)
 		gui.set_scale(self.banner, vmath.vector3(0.82, 0.82, 1))
-		gui.set_scale(self.banner_text, vmath.vector3(0.8, 0.8, 1))
+		gui.set_scale(self.banner_text, vmath.vector3(0.65, 0.65, 1))
 		gui.animate(self.banner, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.24)
-		gui.animate(self.banner_text, "scale", vmath.vector3(0.9, 0.9, 1), gui.EASING_OUTBACK, 0.24)
+		gui.animate(self.banner_text, "scale", vmath.vector3(0.76, 0.76, 1), gui.EASING_OUTBACK, 0.24)
 		timer.delay(1.35, false, function()
 			if self.banner_seq == seq then
 				gui.set_enabled(self.banner, false)
@@ -1087,6 +1124,7 @@ function on_message(self, message_id, message, sender)
 	elseif message_id == hash("battle_restart") then
 		self.result_open = false
 		self.result_msg = nil
+		self.perks_open = false
 		self.perk_chosen = false
 		self.meta_open = false
 		self.levels_open = false

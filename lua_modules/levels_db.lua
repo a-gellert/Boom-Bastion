@@ -16,13 +16,13 @@ M.LIST = {
 	{
 		id = 1, biome = "meadow", name = "FIRST BREACH", ai_error = 5.5,
 		player = { "bombardier", "triplet", "driller", "sniper" },
-		enemy = { "pyro", "barrel", "tank" },
+		enemy = { "pyro", "tank" },
 		gates = { { type = "x2", x = 640, y = 400 } },
 	},
 	{
 		id = 2, biome = "meadow", name = "MULTIPLY", ai_error = 5.0,
 		player = { "bombardier", "triplet", "pyro", "sniper" },
-		enemy = { "pyro", "barrel", "tank", "driller" },
+		enemy = { "pyro", "tank", "engineer" },
 		gates = { { type = "x2", x = 580, y = 400 }, { type = "fire", x = 760, y = 520 } },
 	},
 	{

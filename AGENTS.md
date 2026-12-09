@@ -20,9 +20,10 @@
 ## Code map
 - `main/main.script` — orchestrator: match state machine, input routing, messages.
 - `lua_modules/` — pure rules and data: constants, camera, i18n, audio, castle, segmented_wall, ballistics, ai, units_db, levels_db (campaign + endless generator), biomes_db, perks_db, progress (gold/meta/stars/best wave/settings), poki, battle.
+- `lua_modules/chunk_destruction.lua` — pure 6×6 chunk carving, material falloff and integrity rules; `chunk_lab.lua` — isolated lab behind `bastion.lab=1` (solid island, room, monolith, crystal).
 - `main/entities/sprite/` — one generic sprite entity. Bricks, projectiles, debris, gates and units are all scriptless sprites driven by battle.lua.
 - `gui/hud/` — HUD nodes are created in code (no hand-edited .gui node trees beyond fonts/textures). GUI input `action.y` is bottom-left; `gui.pick_node` uses it as-is, never flip it.
-- `tools/web/poki.js` — browser bridge; loads the real SDK only on Poki hosts, mock with `window.BastionPokiTest`.
+- `tools/web/poki.js` — removed; Poki now goes through the official `extension-poki-sdk` (`game.project`) and `lua_modules/poki.lua`. `tools/smoke.ps1 -Poki` swaps the CDN script for a local `PokiSDK` mock and logs to `window.__pokiLog`.
 - Everything tuning-related lives in `lua_modules/constants.lua` and `*_db.lua` files.
 
 ## Working rules
