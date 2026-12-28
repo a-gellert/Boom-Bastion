@@ -1,0 +1,6 @@
+mesh: "/art/models/world/s_flare.glb"
+name: "{{NAME}}"
+materials {
+  name: "default"
+  material: "/art/materials/thing.material"
+}

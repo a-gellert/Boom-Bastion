@@ -1,0 +1,15 @@
+#version 140
+
+// The sky behind everything: a square over the whole screen, always at the far end.
+in highp vec4 position;
+in highp mat4 mtx_world;
+in mediump vec4 tint;
+out highp vec2 var_uv;
+out mediump vec4 var_tint;
+
+void main()
+{
+    var_uv = position.xy * 0.5 + 0.5;
+    var_tint = tint + mtx_world[0][0] * 0.0;
+    gl_Position = vec4(position.xy, 0.9999, 1.0);
+}

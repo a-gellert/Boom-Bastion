@@ -1,0 +1,171 @@
+images {
+  image: "/art/ui/icons/b_banner.png"
+}
+images {
+  image: "/art/ui/icons/b_dome.png"
+}
+images {
+  image: "/art/ui/icons/b_heart.png"
+}
+images {
+  image: "/art/ui/icons/b_magnet.png"
+}
+images {
+  image: "/art/ui/icons/b_medbay.png"
+}
+images {
+  image: "/art/ui/icons/b_powder.png"
+}
+images {
+  image: "/art/ui/icons/b_rubber.png"
+}
+images {
+  image: "/art/ui/icons/b_steel.png"
+}
+images {
+  image: "/art/ui/icons/b_stone.png"
+}
+images {
+  image: "/art/ui/icons/b_turret.png"
+}
+images {
+  image: "/art/ui/icons/b_wood.png"
+}
+images {
+  image: "/art/ui/icons/b_workshop.png"
+}
+images {
+  image: "/art/ui/icons/i_bag.png"
+}
+images {
+  image: "/art/ui/icons/i_build.png"
+}
+images {
+  image: "/art/ui/icons/i_cannon.png"
+}
+images {
+  image: "/art/ui/icons/i_cards.png"
+}
+images {
+  image: "/art/ui/icons/i_chest1.png"
+}
+images {
+  image: "/art/ui/icons/i_chest2.png"
+}
+images {
+  image: "/art/ui/icons/i_chest3.png"
+}
+images {
+  image: "/art/ui/icons/i_chest4.png"
+}
+images {
+  image: "/art/ui/icons/i_clock.png"
+}
+images {
+  image: "/art/ui/icons/i_flag.png"
+}
+images {
+  image: "/art/ui/icons/i_gem.png"
+}
+images {
+  image: "/art/ui/icons/i_gem2.png"
+}
+images {
+  image: "/art/ui/icons/i_gem3.png"
+}
+images {
+  image: "/art/ui/icons/i_gift.png"
+}
+images {
+  image: "/art/ui/icons/i_gold.png"
+}
+images {
+  image: "/art/ui/icons/i_gold2.png"
+}
+images {
+  image: "/art/ui/icons/i_gold3.png"
+}
+images {
+  image: "/art/ui/icons/i_heart.png"
+}
+images {
+  image: "/art/ui/icons/i_isle.png"
+}
+images {
+  image: "/art/ui/icons/i_i_dunes.png"
+}
+images {
+  image: "/art/ui/icons/i_i_ember.png"
+}
+images {
+  image: "/art/ui/icons/i_i_frost.png"
+}
+images {
+  image: "/art/ui/icons/i_i_glow.png"
+}
+images {
+  image: "/art/ui/icons/i_i_meadow.png"
+}
+images {
+  image: "/art/ui/icons/i_i_storm.png"
+}
+images {
+  image: "/art/ui/icons/i_lg1.png"
+}
+images {
+  image: "/art/ui/icons/i_lg2.png"
+}
+images {
+  image: "/art/ui/icons/i_lg3.png"
+}
+images {
+  image: "/art/ui/icons/i_lg4.png"
+}
+images {
+  image: "/art/ui/icons/i_lg5.png"
+}
+images {
+  image: "/art/ui/icons/i_lg6.png"
+}
+images {
+  image: "/art/ui/icons/i_open1.png"
+}
+images {
+  image: "/art/ui/icons/i_open2.png"
+}
+images {
+  image: "/art/ui/icons/i_open3.png"
+}
+images {
+  image: "/art/ui/icons/i_open4.png"
+}
+images {
+  image: "/art/ui/icons/i_scroll.png"
+}
+images {
+  image: "/art/ui/icons/i_ship.png"
+}
+images {
+  image: "/art/ui/icons/i_star.png"
+}
+images {
+  image: "/art/ui/icons/i_swords.png"
+}
+images {
+  image: "/art/ui/icons/i_trophy.png"
+}
+images {
+  image: "/art/ui/icons/i_wild1.png"
+}
+images {
+  image: "/art/ui/icons/i_wild2.png"
+}
+images {
+  image: "/art/ui/icons/i_wild3.png"
+}
+images {
+  image: "/art/ui/icons/i_wild4.png"
+}
+margin: 0
+extrude_borders: 2
+inner_padding: 1

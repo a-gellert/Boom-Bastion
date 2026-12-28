@@ -1,0 +1,250 @@
+-- The only interface component: rebuilds the layers when the state changes and hands out the input.
+local K = require("src.ui.kit")
+local V = require("src.ui.view")
+local app = require("src.app")
+local hud = require("src.ui.hud")
+local pages = require("src.ui.pages")
+local popups = require("src.ui.popups")
+local audio = require("src.platform.audio")
+local fight = require("src.game.fight")
+local cam = require("src.view.cam")
+local home = require("src.view.home")
+local work = require("src.game.workshop")
+local isle = require("src.meta.island")
+local shown = {}
+
+local i18n = require("src.platform.i18n")
+local LAYERS = { "menu", "hud", "side", "tip", "lesson", "popup", "toast", "curtain", "load" }
+local RANK = {}
+for i, n in ipairs(LAYERS) do RANK[n] = i end
+-- the order of the layers does not depend on what was opened last
+local function stack()
+	local under -- moving above "nil" would take the layer out of the root with its scale
+	for _, n in ipairs(LAYERS) do
+		local g = K.groups[n]
+		if g then
+			if under then gui.move_above(g.node, under) end
+			under = g.node
+		end
+	end
+	table.sort(K.order, function(a, b) return RANK[a.name] < RANK[b.name] end)
+	K.report()
+end
+
+local HAND = {
+	pull = function()
+		local x, y = hud.place(fight.unit.n)
+		local d = fight.direct and -1 or 1
+		return x, y, -250 * d, -120 * d
+	end,
+	who = function() for _, u in ipairs(fight.B.units) do if u.team == 1 and u.alive and u ~= fight.unit and fight.B:ready(u) then return hud.place(u.n) end end return hud.place(fight.unit.n) end,
+	trick = function() return hud.sky() end,
+	heart = function()
+		local s = fight.B.sides[2]
+		if not s.heart then return hud.sky() end
+		return V.px(cam.project(s:cx(s.heart.c), s:cy(s.heart.r), 0))
+	end,
+	salvo = function() return hud.salvo_at() end,
+	build_put = function()
+		local s = work.s
+		for r = 1, 8 do for c = s.w, 1, -1 do if not isle.at(s, c, r) and not isle.who(s, c, r) and (r == 1 or isle.at(s, c, r - 1)) then return V.px(home.at(c, r)) end end end
+		return V.w / 2, V.h / 2
+	end,
+	build_done = function() return V.w - 156, V.h - 60 end,
+}
+local hand
+local function lesson()
+	local q = app.lesson
+	hand = nil
+	if not q or app.popup then K.close("lesson") return end
+	local o = { text = q.text }
+	if HAND[q.key] then o.x, o.y, o.dx, o.dy = HAND[q.key]() hand = { f = HAND[q.key], x = o.x, y = o.y } end
+	popups.lesson(o)
+end
+local function follow()
+	local g = K.groups.lesson
+	if not hand or not g or app.popup or app.screen == "battle" and not fight.unit then return end
+	local x, y = hand.f()
+	gui.set_position(g.p, vmath.vector3(x - hand.x, y - hand.y, 0))
+end
+
+local function rebuild(all)
+	K.min_text = math.min(30, 10 * (app.dpr or 1) / V.s)
+	if all then shown = { curtain = shown.curtain, view = shown.view } end
+	local other = app.screen ~= shown.screen
+	if other or app.page ~= shown.page or app.dirty or app.rev ~= shown.rev then
+		if app.screen == "menu" then
+			if other then hud.close() end
+			if other or app.page ~= shown.page or app.dirty then pages.build_page(app.page) end
+		else K.close("menu") end
+		if app.screen == "battle" and (other or app.rev ~= shown.rev) and fight.B then hud.build() end
+		shown.screen, shown.page, shown.rev = app.screen, app.page, app.rev
+	end
+	if app.side and app.screen == "battle" and fight.B then hud.speed() end
+	if app.popup ~= shown.popup or app.popup_dirty then
+		shown.popup = app.popup
+		K.close("popup")
+		if app.popup and popups[app.popup] then popups[app.popup]() end
+	end
+	if app.lesson_rev ~= shown.lesson or app.popup ~= shown.lpop or all then shown.lesson, shown.lpop = app.lesson_rev, app.popup lesson() end
+	app.dirty, app.popup_dirty, app.side = nil, nil, nil
+	if app.toast and app.toast.up then popups.toast(app.toast, true) end -- its place depends on the page
+	local m = K.groups.menu -- the hero and the chest take the whole screen: the menu behind them would be seen
+	if m then gui.set_enabled(m.node, not (app.popup == "hero" or app.popup == "loot")) end
+	stack()
+end
+
+function init(self)
+	msg.post(".", "acquire_input_focus")
+	local w, h = window.get_size()
+	V.update(w, h)
+	shown.view = V.rev
+	K.init()
+	K.click = function(b) audio.play((b.name == "back" or b.name == "close" or b.name == "no") and "back" or "click") end
+	K.deny = function() audio.play("deny") end
+end
+
+local mx, my, hot, px, py = 0, 0, nil, 0, 0
+local held = { left = 0, right = 0, up = 0, down = 0 }
+
+function update(self, dt)
+	if V.rev ~= shown.view then
+		shown.view = V.rev
+		K.layout()
+		rebuild(true)
+	elseif app.screen ~= shown.screen or app.rev ~= shown.rev or app.page ~= shown.page or app.popup ~= shown.popup or app.dirty or app.popup_dirty or app.side or app.lesson_rev ~= shown.lesson then rebuild() end
+	follow()
+	if app.photo ~= shown.photo then shown.photo = app.photo gui.set_enabled(K.root, not app.photo) end
+	local feed = app.feed
+	app.feed = {}
+	if app.screen == "battle" then
+		if html5 and app.touch then for _, q in ipairs(feed) do if q.id == "buzz" then html5.run("navigator.vibrate&&navigator.vibrate(" .. q.a .. ")") end end end
+		hud.tick(dt, feed)
+	elseif app.screen == "menu" then pages.tick(dt) end
+	-- keys that are held: the line turns, gets longer
+	local turn, more = held.left - held.right, held.up - held.down
+	if (turn ~= 0 or more ~= 0) and app.screen == "battle" and not app.popup then
+		held.t = (held.t or 0) + dt
+		app.send("aim_key", turn * dt * math.min(2.2, 0.5 + held.t * 1.6), more * dt * 0.8)
+	else held.t = 0 end
+	-- the curtain between the scenes: stripes that close and open
+	if app.curtain ~= shown.curtain then
+		shown.curtain = app.curtain
+		local n = 7
+		local color = { K.hex("2a7fdc"), K.hex("3a92ee") }
+		K.close("curtain")
+		local g = K.open("curtain")
+		local down = app.curtain ~= nil
+		g.modal, g.passive = down, not down
+		for i = 1, n do
+			local h = V.h / n + 4
+			local b = K.box(V.w / 2, V.h - (i - 0.5) * V.h / n, V.w + 60, h, "white", color[i % 2 + 1])
+			local d = 0.012 * i
+			if down then
+				gui.set_scale(b, vmath.vector3(1, app.first and 0.01 or 1, 1))
+				gui.animate(b, "scale.y", 1, gui.EASING_OUTQUAD, 0.13, app.first and d or 0)
+			else gui.animate(b, "scale.y", 0.001, gui.EASING_INQUAD, 0.18, d, i == n and function() if not app.curtain then K.close("curtain") end end or nil) end
+		end
+		if down and type(app.curtain) == "string" and app.curtain ~= " " then
+			local a = K.text(V.w / 2, V.h / 2, app.curtain, 92, K.C.white, { w = V.w * 0.86 })
+			K.pop(a, 0.5, 0.25)
+		end
+		app.first = true
+		self.load, self.late = nil, 0
+		K.close("load")
+		stack()
+	end
+	-- the arena is still on its way: how much of it has come
+	if app.curtain and app.load then
+		self.late = self.late + dt
+		if self.late > 0.6 then
+			if not self.load then
+				local w = math.min(520, V.w * 0.6)
+				K.open("load").passive = true
+				self.load = K.bar(V.w / 2 - w / 2, V.h / 2 - 110, w, 26, K.C.gold)
+				K.text(V.w / 2, V.h / 2 - 160, i18n.t("loading"), 32, K.C.white, { w = V.w * 0.8 })
+				stack()
+			end
+			self.load.set(app.load, 1)
+		end
+	end
+	if app.toast then
+		local o = app.toast
+		if not o.up then o.up, o.t = true, 0 popups.toast(o) stack() end
+		o.t = o.t + dt
+		if o.t > 2.1 then app.toast = nil K.close("toast") end
+	end
+end
+
+local TOUCH, MULTI, ESC, ENTER, CANCEL = hash("touch"), hash("multi"), hash("esc"), hash("enter"), hash("cancel")
+local WUP, WDN, SALVO, FAST = hash("wheel_up"), hash("wheel_down"), hash("smash"), hash("fast")
+local DIR = { [hash("left")] = "left", [hash("right")] = "right", [hash("up")] = "up", [hash("down")] = "down" }
+
+local MAIN = { "resume", "start", "go", "ok", "yes", "tap", "chance_yes", "battle" }
+local function confirm()
+	for i = #K.order, 1, -1 do
+		local g = K.order[i]
+		if not g.passive then
+			for _, want in ipairs(MAIN) do
+				for _, b in ipairs(g.buttons) do if b.name == want and not b.off then audio.play("click") b.fn() return end end
+			end
+			if g.modal then return end
+		end
+	end
+end
+local STAY = { result = true, chance = true, loot = true, perk = true }
+local function escape()
+	if app.screen == "battle" then
+		if app.popup == "pause" then app.send("resume") elseif not app.popup then app.send("pause") end
+	elseif app.popup then if not STAY[app.popup] then app.send("popup") end
+	elseif app.screen == "menu" and app.page == "build" then app.send("build_exit") elseif app.screen == "menu" and app.page ~= "home" then app.send("page", "home") end
+end
+
+function on_input(self, id, a)
+	if id == MULTI then
+		if not app.touch then app.touch = true end
+		return true
+	end
+	if app.busy and id ~= nil then return true end
+	local x, y = V.point(a.x or 0, a.y or 0)
+	local wx, wy = x * V.s, y * V.s
+	if id == nil then
+		mx, my = x, y
+		if hot == "ui" then K.pointer("move", x, y)
+		elseif hot == "aim" then app.send("aim_move", wx, wy)
+		elseif hot == "work" then app.send("ws_move", wx, wy)
+		elseif hot == "spin" then app.send("spin", (x - px) * 0.012) px, py = x, y end
+		return true
+	end
+	if id == TOUCH then
+		if a.pressed then
+			px, py = x, y
+			if K.pointer("down", x, y) and not (app.popup == "hero" and not K.hot) then hot = "ui"
+			elseif app.popup == "hero" then hot = "spin" app.send("poke")
+			elseif app.popup then hot = nil
+			elseif app.screen == "battle" then hot = "aim" app.send("aim_down", wx, wy) -- the scene may be changed only from app/main.script
+			elseif app.screen == "menu" and app.page == "build" then hot = "work" app.send("ws_down", wx, wy)
+			elseif app.screen == "menu" and app.page == "home" then app.send("home_tap", wx, wy) end
+		elseif a.released then
+			if hot == "ui" then K.pointer("up", x, y) elseif hot == "aim" then app.send("aim_up", wx, wy) elseif hot == "work" then app.send("ws_up") end
+			hot = nil
+		elseif hot == "ui" then K.pointer("move", x, y)
+		elseif hot == "aim" then app.send("aim_move", wx, wy)
+		elseif hot == "work" then app.send("ws_move", wx, wy) end
+		return true
+	end
+	if id == CANCEL then if a.pressed and hot == "aim" then app.send("aim_lost") hot = nil end return true end
+	if id == WUP or id == WDN then
+		if a.value and a.value > 0 and (a.pressed or a.repeated) then K.wheel(mx, my, id == WUP and -1 or 1) end
+		return true
+	end
+	if id == ESC then if a.pressed then escape() end return true end
+	if id == ENTER then
+		if a.pressed then if app.screen == "battle" and not app.popup then app.send("aim_fire") else confirm() end end
+		return true
+	end
+	if id == SALVO then if a.pressed and app.screen == "battle" and not app.popup then app.send("salvo") end return true end
+	if id == FAST then if a.pressed and app.screen == "battle" and not app.popup and not fight.cfg.lesson then app.send("fast") end return true end
+	local d = DIR[id]
+	if d then held[d] = a.released and 0 or 1 return true end
+end

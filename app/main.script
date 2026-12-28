@@ -1,0 +1,885 @@
+-- The conductor: takes what the interface asks for (app.send) and does it. The rules live in src/meta and src/sim, the picture in src/view and src/ui.
+local app = require("src.app")
+local V = require("src.ui.view")
+local hud = require("src.ui.hud")
+local pages = require("src.ui.pages")
+local popups = require("src.ui.popups")
+local cam = require("src.view.cam")
+local fx = require("src.view.fx")
+local scene = require("src.view.scene")
+local home = require("src.view.home")
+local studio = require("src.view.studio")
+local photos = require("src.view.photos")
+local packs = require("src.view.packs")
+local fight = require("src.game.fight")
+local lessons = require("src.game.lessons")
+local work = require("src.game.workshop")
+local themes = require("src.data.themes_db")
+local levels = require("src.data.levels_db")
+local E = require("src.data.economy_db")
+local H = require("src.data.crew_db")
+local B = require("src.data.blocks_db")
+local P = require("src.meta.profile")
+local isle = require("src.meta.island")
+local crew = require("src.meta.crew")
+local pr = require("src.meta.progress")
+local war = require("src.meta.war")
+local shop = require("src.meta.shop")
+local rewards = require("src.meta.rewards")
+local clock = require("src.meta.clock")
+local audio = require("src.platform.audio")
+local portal = require("src.platform.portal")
+local extra = require("src.platform.extra")
+local iap = require("src.platform.iap")
+local i18n = require("src.platform.i18n")
+local bridge = require("src.platform.test_bridge")
+local t = i18n.t
+local cmd = {}
+
+-- ==================================================================== small things
+local function settings()
+	local s = P.data.settings
+	audio.configure(s)
+	cam.shake_on = s.shake
+	fight.direct = s.direct
+	fight.speed = s.fast and 1.7 or 1
+end
+
+local function badges()
+	local b, d = {}, P.data
+	b.shop = shop.free_card() and 1 or 0
+	b.crew = crew.ready_count()
+	b.raids = d.map >= E.RAID_FROM and pr.week_ready() or 0
+	b.daily, b.ach = pr.tasks_ready(), pr.ach_ready()
+	b.tasks = b.daily + b.ach
+	b.login = pr.login_ready() or nil
+	b.crystal = isle.crystal_price() and d.gold >= isle.crystal_price() or nil
+	b.trip = d.map >= E.TRIP_FROM and (d.trip.on or war.trip_free()) and true or nil
+	b.stars = 0
+	for sky = 1, P.sky() do local st = war.sky_stars(sky) for i = 1, 3 do if pr.star_state(sky, i, st) == "ready" then b.stars = b.stars + 1 end end end
+	-- pieces that lie in the store and could stand on the island
+	local s = isle.load()
+	local free, room = 0, isle.lift() - isle.weight(s)
+	for k, n in pairs(d.own) do local q = B.by_key[k] if isle.open(q) and q.w <= room then free = free + math.max(0, isle.left(s, k)) end end
+	b.build = free >= 3 and true or nil
+	b.home = (pr.free_left() <= 0 and 1 or 0) + (b.login and 1 or 0) + b.stars
+	app.badges = b
+	app.offer = nil
+	if app.price then for _, id in ipairs({ "starter", "legend" }) do if app.price(id) and shop.offered(id) and d.battles >= 3 then app.offer = id break end end end
+	local l = {}
+	for k, v in pairs(b) do l[#l + 1] = k .. tostring(v) end
+	table.sort(l)
+	return table.concat(l, " ")
+end
+local function refresh() app.sign = badges() app.redraw() end
+
+local function curtain(text, fn)
+	if app.busy then return end
+	app.busy, app.curtain = true, text or true
+	timer.delay(0.26, false, fn)
+end
+local function open_curtain()
+	app.busy = false
+	timer.delay(0.06, false, function() if not app.busy then app.curtain = nil end end)
+end
+
+local function look() return P.data.look end
+local function show_home() if app.page == "map" then return home.hide() end home.show(work.on and work.s or isle.load(), look()) end
+
+--- What the camera looks at: a beast or a chest in the studio, the battle, the island of the player.
+local function view(calm)
+	local pop = app.popup
+	if pop == "hero" then studio.hero(app.arg, popups.hero_free())
+	elseif pop == "loot" and app.loot and app.loot.chest then studio.chest(app.loot.chest, popups.loot_free())
+	else
+		local was = studio.on
+		if was then studio.hide() end
+		cam.still = nil
+		if app.screen == "battle" then if fight.on then fight.view(was or not calm) end
+		elseif app.page == "map" then cam.frame(-10, 10, -3.6, 8.2, nil, true)
+		else home.view(pages.free(), was or not calm) end
+	end
+end
+
+function work.frame() if work.on and not app.popup then view() end end
+local function popup(name, arg)
+	app.popup, app.arg, app.popup_dirty, app.quiet = name, arg, true, nil
+	view(true)
+end
+
+-- windows that wait for their turn: chests, prizes, new beasts, news, the next level
+local queue = {}
+local function later(q) queue[#queue + 1] = q end
+local function advance()
+	local q = table.remove(queue, 1)
+	if not q then
+		app.loot = nil
+		popup(nil)
+		refresh()
+		return
+	end
+	if q.loot then
+		app.loot = q.loot
+		popup("loot")
+	elseif q.hero then
+		P.data.seen[q.hero] = true
+		popup("hero", q.hero)
+		audio.play("new_hero")
+		timer.delay(0.35, false, function() studio.cheer(true) end)
+	elseif q.page then
+		app.loot = nil
+		popup(nil)
+		cmd.page(q.page)
+	else popup(q.name, q.arg) end
+end
+local function go_on() if not app.popup then advance() end end
+
+--- What was given (src/meta/rewards.lua) -> windows: chests open one by one, a new beast comes out on the stage.
+local function loot(list, title, quiet)
+	local items, new = {}, {}
+	for _, q in ipairs(list or {}) do
+		if q[1] == "chest" then later({ loot = { chest = q[2], items = q[3] } })
+		elseif q[1] == "hero" then new[#new + 1] = q[2]
+		else items[#items + 1] = q end
+	end
+	if #items > 0 then
+		if quiet and #items == 1 and #new == 0 and #queue == 0 and (items[1][1] == "gold" or items[1][1] == "gems") then
+			local k = items[1][1]
+			app.note("+" .. i18n.num(items[1][2]), k == "gold" and "i_gold" or "i_gem")
+			audio.play(k == "gold" and "coins" or "gems")
+		else later({ loot = { items = items, title = title } }) end
+	end
+	for _, k in ipairs(new) do later({ hero = k }) end
+	for _, q in ipairs(list or {}) do if q[1] == "chest" then
+		pr.did("chest")
+		extra.progress("chest", 1)
+		for _, z in ipairs(q[3]) do if z.new then later({ hero = z[2] }) end end
+	end end
+end
+
+--- After everything that changes the profile: what is reached, the save, the marks on the tabs.
+local function changed(quiet)
+	for _, a in ipairs(pr.ach_new()) do
+		extra.achievement(a.id)
+		app.note(t("ach_done", t("ach_" .. a.id)), "i_star")
+	end
+	P.save(quiet)
+	refresh()
+end
+
+local function boards()
+	if portal.board_type() == "not_available" then return end
+	pr.week_turn()
+	portal.board_score("league", pr.week_score())
+	-- the portals take one result a second
+	timer.delay(1.6, false, function() portal.board_score("trophies", P.data.best) end)
+end
+local function remind() extra.remind({ { 1, t("remind_head"), t("remind_text"), clock.to_day() + 11 * 3600 } }) end
+
+-- ==================================================================== the menu
+local function board()
+	local kind = portal.board_type()
+	app.board_on, app.board_native = kind ~= "not_available", kind == "native" or kind == "native_popup"
+	app.board = nil
+	if kind ~= "in_game" then return end
+	portal.board_entries("league", function(list)
+		local out = list and {} or false
+		for _, q in ipairs(list or {}) do
+			local n = pr.week_points(q.score)
+			if n then out[#out + 1] = { name = q.name, points = n, me = q.me } end
+		end
+		app.board = out
+		if app.screen == "menu" and app.page == "raids" then app.redraw() end
+	end)
+end
+
+local function page(name)
+	if work.on and name ~= "build" then work.close() end
+	app.screen, app.page = "menu", name
+	app.pick = name == "crew" and app.pick or nil
+	if name == "raids" then board() end
+	if name == "map" then app.map_fresh = true end
+	portal.gameplay_stop()
+	audio.music("menu")
+	audio.ambient(nil)
+	pr.week_turn() pr.tasks_turn()
+	if name ~= "map" then scene.show(levels.SKIES[P.sky()]) end
+	show_home()
+	if name == "build" then work.open() end
+	view()
+	refresh()
+end
+
+local function menu(name)
+	fight.stop()
+	lessons.stop()
+	app.result, app.popup, app.loot = nil, nil, nil
+	app.feed = {}
+	fx.clear()
+	scene.show(levels.SKIES[P.sky()])
+	page(name or "home")
+	packs.prefetch({ "music_battle", "music_dark", "music_neon" })
+	if not app.shown_ready then app.shown_ready = true portal.game_ready() end
+end
+
+-- the hand and the keys in a battle
+function cmd.aim_down(x, y) fight.down(x, y) end
+function cmd.aim_move(x, y) fight.move(x, y) end
+function cmd.aim_up(x, y) fight.up(x, y) end
+function cmd.aim_lost() fight.up(0, 0, true) end
+function cmd.aim_key(turn, more) fight.key(turn, more, false) end
+function cmd.aim_fire() fight.key(0, 0, true) end
+--- The map scrolls: another sky behind it.
+function cmd.map_sky(id) if app.screen == "menu" and app.page == "map" then scene.show(id) end end
+
+function cmd.page(name)
+	if app.busy then return end
+	extra.hide_games()
+	if app.page == "crew" and name ~= "crew" then for k in pairs(P.data.lv) do P.data.seen[k] = true end end
+	page(name)
+	audio.play("page", 1, 0.8)
+	go_on()
+end
+
+function cmd.popup(name, arg)
+	if name == "jump" then
+		if work.on then work.save() end
+		app.anchor, app.popup, app.pick = arg, nil, nil
+		page("shop")
+		return
+	end
+	if not name then
+		if app.popup == "result" then return end
+		if app.screen == "battle" and app.popup == "pause" then return cmd.resume() end
+		advance()
+		if app.screen == "menu" and not app.popup then P.save(true) end
+		return
+	end
+	if name == "hero" then P.data.seen[arg] = true end
+	popup(name, arg)
+end
+
+-- ==================================================================== battles
+local current -- settings of the battle that is on
+local function start(cfg, text)
+	curtain(text or t("sky_" .. cfg.place), function()
+		current = cfg
+		if work.on then work.close() end
+		if studio.on then studio.hide() end
+		home.hide()
+		fx.clear()
+		app.screen, app.popup, app.result, app.loot = "battle", nil, nil, nil
+		app.feed, queue = {}, {}
+		fight.free = hud.free
+		fight.auto = P.data.settings.auto and not cfg.lesson and not cfg.two or false
+		fight.speed = P.data.settings.fast and not cfg.lesson and 1.7 or 1
+		fight.start(cfg)
+		lessons.start(cfg)
+		app.rev = (app.rev or 0) + 1
+		audio.music(themes[cfg.place].music)
+		audio.ambient(cfg.place)
+		portal.level("STARTED", cfg.mode, cfg.n or cfg.i or 1)
+		extra.event("battle_start", { mode = cfg.mode, level = cfg.n or cfg.i or 0, map = P.data.map })
+		open_curtain()
+		if not app.shown_ready then app.shown_ready = true portal.game_ready() end
+	end)
+end
+local function seed() return math.floor(portal.time()) % 1000000 + P.data.battles * 7 end
+
+function cmd.level(n)
+	if app.busy or n > P.data.map + 1 then return end
+	local c = war.level(n)
+	if n <= 3 and n > P.data.map then c.lesson = n end
+	start(c, t("level_n", n))
+end
+function cmd.raid(i) start(war.raid(i), t("name_" .. war.raids()[i].name)) end
+function cmd.trip_go()
+	if not P.data.trip.on then
+		if not war.trip_free() then return end
+		war.trip_start()
+		P.save(true)
+	end
+	start(war.trip(), t("fight_n", P.data.trip.n + 1))
+end
+function cmd.trip_again()
+	if not P.pay("gems", E.TRIP_GEMS) then return cmd.no_gems() end
+	war.trip_start()
+	changed()
+	start(war.trip(), t("fight_n", 1))
+end
+function cmd.perk(k)
+	war.trip_pick(k)
+	audio.play("upgrade")
+	changed(true)
+	advance()
+end
+function cmd.duel() start(war.duel(seed()), t("duel")) end
+
+function cmd.pause()
+	if app.screen ~= "battle" or app.popup or app.busy or not fight.on or fight.S.state == "end" then return end
+	fight.paused = true
+	fight.up(0, 0, true)
+	portal.gameplay_stop()
+	portal.level("PAUSED", current.mode, current.n or 1)
+	popup("pause")
+end
+function cmd.resume()
+	if app.popup ~= "pause" then return end
+	popup(nil)
+	fight.paused = false
+	if fight.S.n > 0 then portal.gameplay_start() end
+	portal.level("RESUMED", current.mode, current.n or 1)
+end
+function cmd.salvo() if fight.toggle_salvo() then app.tell("buzz", 15) elseif fight.on then audio.play("deny") end end
+function cmd.fast()
+	local s = P.data.settings
+	s.fast = not s.fast
+	fight.speed = s.fast and 1.7 or 1
+	app.side = true
+end
+function cmd.auto()
+	fight.auto = not fight.auto -- a lesson starts without it even when the setting is on
+	P.data.settings.auto = fight.auto
+	app.side = true
+end
+
+local HINTS = 8
+--- Is there something to buy that makes the next try easier?
+local function better()
+	if crew.ready_count() > 0 then return "crew" end
+	local g = P.data.gold
+	if isle.crystal_price() and g >= isle.crystal_price() then return "crystal" end
+	for _, b in ipairs(B.list) do if b.kind ~= "heart" and (P.data.own[b.key] or 0) > 0 then local p = isle.block_price(b.key) if p and g >= p then return "build" end end end
+end
+local function finish(won)
+	local cfg, b, s = current, fight.B, fight.S.stats
+	portal.gameplay_stop()
+	portal.level(won and "COMPLETED" or "FAILED", cfg.mode, cfg.n or cfg.i or 1)
+	s.lost = 0
+	for _, u in ipairs(b.units) do if u.team == 1 and not u.alive then s.lost = s.lost + 1 end end
+	local h = b.sides[1].heart
+	s.heart, s.rounds, s.coins, s.how = h and math.max(0, h.hp) / h.max or 0, b.round, b.coins[1], fight.S.how
+	local r = war.finish(cfg, won, s)
+	app.result = r
+	app.ads = portal.rewarded_supported()
+	if cfg.mode ~= "duel" then
+		for k, n in pairs({ battle = 1, win = won and 1 or 0, ko = s.kos }) do if n > 0 then extra.progress(k, n) end end
+		app.hint = t("hint_" .. (P.data.battles % HINTS + 1))
+		if r.prize then r.given = rewards.give(r.prize, cfg.mode == "map" and math.ceil(cfg.n / 10) or nil) end
+		r.better = not won and better() or nil
+		changed()
+		if cfg.mode == "raid" then boards() end
+	end
+	extra.event("battle_end", { mode = cfg.mode, level = cfg.n or cfg.i or 0, win = won, rounds = b.round, how = s.how or "", map = P.data.map })
+	audio.play(won and "win" or "lose")
+	audio.duck(3)
+	if won then
+		local n = 0
+		timer.delay(0.35, true, function(_, id) n = n + 1 fx.play("confetti", math.random(-8, 8), math.random(2, 8), 3, 1.2) if n >= 5 or app.popup ~= "result" then timer.cancel(id) end end)
+		if s.lost == 0 then portal.happy() end
+	end
+	popup("result")
+end
+
+--- The battle is over: a second chance for a video, once.
+function cmd.battle_over(winner)
+	if app.screen ~= "battle" or not fight.on or app.popup == "result" then return end
+	if winner == 2 and (current.mode == "map" or current.mode == "trip") and not current.lesson and not fight.S.revived and portal.rewarded_supported() then
+		app.ads = true
+		portal.gameplay_stop()
+		popup("chance")
+		return
+	end
+	finish(winner == 1)
+end
+function cmd.chance(yes)
+	if app.popup ~= "chance" then return end
+	if not yes then popup(nil) finish(false) return end
+	portal.rewarded("revive", function(ok)
+		if app.popup ~= "chance" then return end
+		if not ok then app.note(t("ad_none"), "s_video") return end
+		popup(nil)
+		fight.revive()
+		portal.gameplay_start()
+		audio.play("reborn")
+		extra.event("revive", { mode = current.mode })
+	end)
+end
+function cmd.leave()
+	if app.popup ~= "pause" then return end
+	popup(nil)
+	fight.paused = false
+	if current.mode == "duel" then curtain(nil, function() menu("home") open_curtain() end) return end
+	finish(false)
+end
+function cmd.double()
+	local r = app.result
+	if not r or r.doubled then return end
+	portal.rewarded("gold_x3", function(ok)
+		if not ok then app.note(t("ad_none"), "s_video") return end
+		local n = war.double(r)
+		r.gold = r.gold + n
+		changed(true)
+		audio.play("coins")
+		app.note("+" .. i18n.num(n), "i_gold")
+		app.popup_dirty, app.quiet = true, true
+	end)
+end
+
+--- What has opened with this level: a word about it.
+local NEWS = {
+	[E.RAID_FROM] = { icon = "i_trophy", key = "raids", page = "raids" },
+	[E.TRIP_FROM] = { icon = "i_ship", key = "trip", page = "trip" },
+}
+function cmd.to_menu(where)
+	if app.popup ~= "result" or app.busy then return end
+	local r, mode = app.result, app.result.mode
+	if mode == "map" and r.first and r.n == 1 and not where then app.popup, app.result = nil, nil return cmd.level(2) end -- the first victory: straight into the next battle
+	portal.interstitial(P.data.battles, function()
+		curtain(nil, function()
+			queue = {}
+			local more = false -- gold and gems were already shown in the window of the victory
+			for _, q in ipairs(r.given or {}) do if q[1] ~= "gold" and q[1] ~= "gems" then more = true end end
+			if more then loot(r.given, t("prizes")) end
+			if r.league then later({ name = "league_up", arg = r.league }) end
+			if r.trip == "next" then later({ name = "perk" }) end
+			if r.first and mode == "map" then
+				local q = NEWS[r.n]
+				if r.n == 3 and (P.data.tips.build or 0) < 1 then later({ page = "build" })
+				elseif q then later({ name = "news", arg = { icon = q.icon, head = t(q.key), text = t("news_" .. q.key), page = q.page } })
+				elseif r.n < 60 then later({ name = "level", arg = r.n + 1 })
+				else later({ name = "news", arg = { icon = "i_star", head = t("map_done"), text = t("news_end"), page = "raids" } }) end
+			end
+			local q = queue
+			menu(where or (mode == "raid" and "raids" or mode == "trip" and "trip" or mode == "map" and r.n > 3 and "map" or "home"))
+			queue = q
+			open_curtain()
+			remind()
+			timer.delay(0.45, false, function() if app.screen == "menu" and not app.busy then go_on() end end)
+			if #q == 0 and r.won and P.data.wins >= 8 and extra.can.rate and not P.data.rated then P.data.rated = true timer.delay(1.2, false, function() extra.rate() end) end
+		end)
+	end)
+end
+function cmd.better()
+	local w = app.result and app.result.better
+	if not w then return end
+	cmd.to_menu(w == "crystal" and "home" or w)
+	if w == "crystal" then timer.delay(1.2, false, function() if app.screen == "menu" and not app.popup then popup("crystal") end end) end
+end
+function cmd.again()
+	if not app.result or app.busy then return end
+	if current.mode == "duel" then return cmd.duel() end
+	portal.interstitial(P.data.battles, function() cmd.level(current.n) end)
+end
+
+-- ==================================================================== the shelter
+function cmd.ws_down(x, y) if work.on and not app.popup then work.down(x, y) end end
+function cmd.ws_move(x, y) if work.on then work.move(x, y) end end
+function cmd.ws_up() if work.on then work.up() end end
+function cmd.build_tool(k)
+	if not work.on then return end
+	if k == "undo" then work.back() elseif k == "clear" then work.clear() else work.wizard() end
+end
+function cmd.piece(key) P.data.seen_b[key] = true work.pick(key) end
+function cmd.buy_piece(key)
+	local ok, why = isle.buy(key)
+	if ok then audio.play("buy") changed(true) work.look()
+	elseif why == "gold" then app.note(t("no_gold"), "i_gold") audio.play("deny") end
+end
+function cmd.raise_piece(key)
+	local ok, why = isle.raise(key)
+	if ok then
+		pr.did("upgrade")
+		extra.progress("upgrade", 1)
+		audio.play("upgrade")
+		app.note(t("raised", t("b_" .. key), isle.block_level(key)), "b_" .. key)
+		home.cheer()
+		changed(true)
+	elseif why == "gold" then app.note(t("no_gold"), "i_gold") audio.play("deny") end
+end
+function cmd.build_done()
+	if work.wrong() then
+		popup("ask", { head = t("red_head"), text = t("red_text"), yes = t("red_yes"), cmd = "build_fix" })
+		return
+	end
+	if work.save() then pr.did("build") end
+	P.data.tips.build = 1
+	home.cheer()
+	audio.play("upgrade", 1.1)
+	changed()
+	page("home")
+	go_on()
+end
+function cmd.build_fix() popup(nil) work.fix() cmd.build_done() end
+function cmd.build_exit()
+	if work.changed then popup("ask", { head = t("leave_head"), text = t("leave_text"), yes = t("leave_yes"), cmd = "build_leave" }) else cmd.build_leave() end
+end
+function cmd.build_leave() popup(nil) work.close() cmd.page("home") end
+function cmd.raise_crystal()
+	local ok, why = isle.raise_crystal()
+	if ok then
+		pr.did("upgrade")
+		audio.play("upgrade") audio.play("bloom")
+		show_home()
+		home.cheer()
+		view()
+		app.popup_dirty, app.quiet = true, true
+		changed()
+	elseif why == "gold" then app.note(t("no_gold"), "i_gold") audio.play("deny") end
+end
+function cmd.look(id)
+	if not P.data.looks[id] or P.data.look == id then return end
+	P.data.look = id
+	show_home()
+	audio.play("bloom")
+	app.popup_dirty, app.quiet = true, true
+	changed(true)
+end
+--- A touch of the island on the main page.
+function cmd.home_tap(x, y)
+	local k = home.find(x, y)
+	if k then
+		home.hop(k)
+		audio.play("pop", 1, 0.6)
+		timer.delay(0.18, false, function() if not app.popup and app.screen == "menu" then cmd.popup("hero", k) end end)
+		return
+	end
+	local c, r = home.cell(x, y)
+	if c and c >= 1 and c <= home.w and r >= 1 and r <= E.ROWS and home.side:at(c, r) then cmd.page("build") end
+end
+
+-- ==================================================================== the crew
+function cmd.upgrade(key)
+	local was = P.data.lv[key]
+	local can, why = crew.can(key)
+	if not can then
+		audio.play("deny")
+		app.note(t(why == "gold" and "no_gold" or "no_cards"), why == "gold" and "i_gold" or "i_cards")
+		return
+	end
+	if crew.upgrade(key) then
+		if was then pr.did("upgrade") extra.progress("upgrade", 1) end
+		audio.play(was and "upgrade" or "new_hero")
+		studio.cheer(not was)
+		app.popup_dirty, app.quiet = true, true
+		changed()
+	end
+end
+function cmd.pick(key)
+	-- a free place is taken at once
+	if #P.data.crew < isle.places() then
+		isle.enlist(key)
+		popup(nil)
+		page("crew")
+		changed(true)
+		return
+	end
+	app.pick = key
+	popup(nil)
+	page("crew")
+end
+function cmd.cancel() app.pick = nil app.redraw() end
+function cmd.swap(out)
+	if not app.pick then return end
+	isle.enlist(app.pick, out)
+	app.pick = nil
+	audio.play("assist", 1, 0.7)
+	show_home()
+	changed(true)
+end
+function cmd.best()
+	isle.strongest()
+	audio.play("assist", 1, 0.7)
+	show_home()
+	changed(true)
+end
+function cmd.poke() studio.poke() audio.play("pop", 1.1, 0.5) end
+function cmd.spin(v) studio.spin(v) end
+function cmd.studio(what, q) if what == "open" then studio.open() elseif what == "give" then studio.give(q) end end
+function cmd.loot_next() audio.play("take", 1, 0.8) advance() end
+
+-- ==================================================================== prizes
+local function took(list, title)
+	if not list then audio.play("deny") return end
+	loot(list, title, true)
+	changed()
+	go_on()
+end
+function cmd.star(sky, i) took(pr.star_take(sky, i, war.sky_stars(sky)), t("sky_" .. levels.SKIES[sky])) end
+function cmd.week_take(i) took(pr.week_take(i)) end
+function cmd.task(i, week) local l = pr.task_take(week, i) if l then extra.event("task", { week = week and true or false }) end took(l) end
+function cmd.task_all() took(pr.day_take(), t("daily")) end
+function cmd.ach(id) took(pr.ach_take(id)) end
+function cmd.free_chest()
+	local l = pr.free_take()
+	if l then took(l) else audio.play("deny") app.note(t("free_later"), "s_clock") end
+end
+--- The portal may keep its own calendar of presents: its present comes together with ours.
+local function presents(r)
+	if type(r) == "string" then local k, n = r:match("^(%a+)_(%d+)$") r = { id = k, amount = n } end -- "gems_3"
+	local list = {}
+	for _, q in ipairs(type(r) == "table" and (r[1] and r or { r }) or {}) do
+		local kind, n = tostring(q.type or q.id or q.currency or "gold"), tonumber(q.amount or q.value or q.count)
+		if n and n > 0 then list[#list + 1] = { kind:find("gem") and "gems" or "gold", math.min(n, 100000) } end
+	end
+	return list
+end
+local function gift(r)
+	local list = presents(r)
+	if #list > 0 then loot(rewards.give(list)) changed() go_on() end
+end
+function cmd.login()
+	local l = pr.login_take()
+	if not l then return end
+	app.popup = nil
+	audio.play("take")
+	P.save()
+	extra.claim_day(function(r)
+		for _, q in ipairs(rewards.give(presents(r))) do l[#l + 1] = q end
+		loot(l, t("login"))
+		changed()
+		advance()
+	end)
+end
+
+-- ==================================================================== the shop
+function cmd.no_gems() app.note(t("no_gems"), "i_gem") audio.play("deny") cmd.popup("jump", "gems") end
+local function no_gold() app.note(t("no_gold"), "i_gold") audio.play("deny") cmd.popup("jump", "gold") end
+function cmd.offer(i)
+	local q = shop.offers()[i]
+	local function buy()
+		local l, why = shop.buy_offer(i)
+		if l then loot(l) changed() go_on() elseif why == "gold" then no_gold() end
+	end
+	if q and q.video then portal.rewarded("card", function(ok) if ok then buy() else app.note(t("ad_none"), "s_video") end end) else buy() end
+end
+function cmd.gem_chest(i)
+	local l, why = shop.buy_chest(i)
+	if l then took(l) elseif why then cmd.no_gems() end
+end
+function cmd.gem_gold(i)
+	local l, why = shop.buy_gold(i)
+	if l then took(l) elseif why then cmd.no_gems() end
+end
+function cmd.iap(id)
+	if iap.busy() then return end
+	local got
+	iap.buy(id, function(q) got = shop.deliver(q) return got end, function(r)
+		extra.event("purchase", { id = id, result = r })
+		if r == "ok" then
+			portal.set_noads(P.data.noads)
+			app.popup = nil
+			loot(got or {}, t("p_" .. id))
+			changed()
+			audio.play("buy")
+			advance()
+		else app.note(t(r == "cancel" and "buy_cancel" or "buy_none"), "i_bag") end
+	end)
+end
+
+-- ==================================================================== the portal
+function cmd.set(key)
+	local s = P.data.settings
+	s[key] = not s[key]
+	settings()
+	if key == "sound" and s.sound then audio.play("click") end
+	P.save(true)
+	app.popup_dirty, app.quiet = true, true
+end
+local function look_extra()
+	local c = extra.look()
+	app.extra = { rate = c.rate and not P.data.rated, home = c.home, fav = c.fav, share = c.share, invite = c.invite, community = c.community and extra.links(), games = extra.list ~= nil }
+	app.ads = portal.rewarded_supported()
+	app.can_sign = portal.can_authorize()
+	app.uid = portal.player_id()
+end
+function cmd.sign_in()
+	portal.authorize(function(ok)
+		if not ok then app.note(t("sign_fail"), "s_person") return end
+		P.sync(portal, function()
+			settings()
+			look_extra()
+			boards()
+			show_home()
+			view()
+			timer.delay(1.5, false, function() if app.page == "raids" then board() end end)
+			app.popup_dirty, app.quiet = true, true
+			changed(true)
+		end)
+	end)
+end
+function cmd.board_native() portal.board_native("league") end
+function cmd.rate() extra.rate(function(ok) if ok then P.data.rated = true look_extra() app.popup_dirty, app.quiet = true, true end end) end
+function cmd.add_home() extra.home() end
+function cmd.favorite() extra.favorite() end
+function cmd.share() extra.share() end
+function cmd.invite() extra.invite() end
+function cmd.community() extra.community() end
+function cmd.games() popup(nil) extra.show_games() end
+
+-- ==================================================================== start
+local function boot_done()
+	app.ready = true
+	settings()
+	portal.set_noads(P.data.noads)
+	pr.ach_new() -- what was reached before is not news
+	pr.week_turn() pr.tasks_turn()
+	P.save(true)
+	app.price = nil
+	if P.data.map < 1 then
+		cmd.level(1)
+	else
+		menu("home")
+		timer.delay(0.3, false, function() app.curtain = nil end)
+		timer.delay(0.9, false, function()
+			if app.screen ~= "menu" or app.busy then return end
+			if P.data.trip.pick and P.data.trip.on then later({ name = "perk" }) end
+			if pr.login_ready() and not app.popup and P.data.map >= 3 then later({ name = "login" }) end
+			go_on()
+		end)
+	end
+	look_extra()
+	iap.load(function(ok)
+		app.price = ok and next(iap.catalog) and iap.price or nil
+		iap.restore(function(q)
+			local l = shop.deliver(q)
+			portal.set_noads(P.data.noads)
+			if l then loot(l, t("p_" .. q.id)) end
+			return l
+		end, function(got) if #got > 0 and app.screen == "menu" and not app.popup then changed() go_on() end end)
+		refresh()
+	end)
+	extra.games(function() look_extra() end)
+	extra.collect_tasks(function(r) gift(type(r) == "table" and r or { type = "gems", amount = 5 }) end)
+	extra.achievements(function() end)
+	extra.post_reward(function(r) gift(r) end)
+	extra.load_config({ map = tostring(P.data.map), battles = tostring(P.data.battles), payer = P.data.payer and "1" or "0" }, function()
+		portal.INTERSTITIAL_GAP = math.max(60, extra.number("ad_gap", portal.INTERSTITIAL_GAP))
+		portal.INTERSTITIAL_FROM_MATCH = extra.number("ad_from", portal.INTERSTITIAL_FROM_MATCH)
+	end)
+	extra.event("start", { source = extra.source() or "", battles = P.data.battles, device = extra.device() or "" })
+end
+
+local function resize()
+	local w, h = window.get_size()
+	if w < 8 or h < 8 or (w == app.win_w and h == app.win_h) then return end
+	app.win_w, app.win_h = w, h
+	V.update(w, h)
+	cam.size(w, h)
+	view()
+end
+
+function init(self)
+	math.randomseed(os.time())
+	bridge.init()
+	fx.init()
+	photos.load(msg.url("#ui"))
+	resize()
+	app.curtain = " "
+	app.version = sys.get_config_string("project.version", "")
+	if html5 then
+		app.touch = html5.run("('ontouchstart' in window || navigator.maxTouchPoints > 0) && matchMedia('(pointer: coarse)').matches ? '1' : '0'") == "1"
+		app.dpr = tonumber(html5.run("window.devicePixelRatio || 1")) or 1
+	else local s = sys.get_sys_info().system_name app.touch = s == "Android" or s == "iPhone OS" end
+	portal.on_pause = function() cmd.pause() end
+	window.set_listener(function(_, ev)
+		if ev == window.WINDOW_EVENT_FOCUS_LOST then audio.set_hidden(true) cmd.pause()
+		elseif ev == window.WINDOW_EVENT_FOCUS_GAINED then audio.set_hidden(false) end
+	end)
+	scene.show("meadow")
+	portal.init()
+	P.load()
+	i18n.set(portal.get_language())
+	clock.source, clock.zone = portal.time, portal.zone()
+	settings()
+	local left, started = 2, false
+	local function step() left = left - 1 if left <= 0 and not started then started = true boot_done() end end
+	P.sync(portal, function(new)
+		i18n.set(portal.get_language())
+		if started and new then settings() changed(true) if app.screen == "menu" then show_home() view() end end
+		step()
+	end)
+	portal.sync_time(step)
+	timer.delay(4.5, false, function() left = 0 step() end)
+	self.t, self.tick = 0, 0
+end
+
+local function report()
+	local d, b = P.data, fight.on and fight.B
+	local hx, hy, ex, ey = 0, 0, 0, 0
+	if b and fight.mine() and fight.unit then -- the beast that shoots and the heart of the enemy, in points of the window: for the tests
+		local x, y = hud.place(fight.unit.n)
+		hx, hy = x * V.s, V.win_h - y * V.s
+		local s = b.sides[3 - b.team]
+		if s.heart then x, y = cam.project(s:cx(s.heart.c), s:cy(s.heart.r), 0) ex, ey = x, V.win_h - y end
+	end
+	local q = { hx = hx, hy = hy, ex = ex, ey = ey, over = b and b.phase == "over" or false, ready = app.screen ~= "boot" and not app.busy, screen = app.screen, page = app.page, popup = app.popup or "", gold = d.gold, gems = d.gems, map = d.map, cups = d.cups, battles = d.battles, wins = d.wins,
+		crew = crew.total(), aboard = #d.crew, crystal = d.crystal, lang = i18n.lang, touch = app.touch or false, phase = b and b.phase or "", turn = b and b.turn or 0, team = b and b.team or 0, round = b and b.round or 0,
+		mine = b and fight.mine() or false, state = b and fight.S.state or "", paused = fight.paused or false, broke = b and b.stats.blocks or 0, noads = d.noads, fps = app.fps or 0, curtain = app.curtain and true or false, week = d.week.points,
+		loot = app.loot and #app.loot.items or 0, lesson = lessons.shown or "", trip = d.trip.n, sel = work.sel, weight = work.weight or 0, wrong = work.on and work.wrong() or false, blocks = 0 }
+	for _, r in ipairs(d.rows) do q.blocks = q.blocks + select(2, r:gsub("[^%.]", "")) end
+	if work.on then local x, y, k = home.at(1, 1) q.gx, q.gy, q.cell = x, V.win_h - y, k q.blocks = 0 for _ in pairs(work.s.g) do q.blocks = q.blocks + 1 end end
+	return q
+end
+
+local look_t = 0
+-- a hidden tab gets no frames: the page leaves a mark, it is read when the player is back
+local function away(dt)
+	look_t = look_t + dt
+	if not html5 or look_t < 0.25 then return end
+	look_t = 0
+	if html5.run("window.boomAway ? (window.boomAway = 0, '1') : '0'") == "1" then cmd.pause() end
+end
+-- a weak device: after 5 slow seconds of a battle the picture gets smaller, twice at most
+local lag, lows = 0, 0
+local function watch(dt)
+	if not html5 or lows >= 2 then return end
+	lag = dt > 0.037 and lag + dt or math.max(0, lag - dt * 2)
+	if lag < 5 then return end
+	lag, lows = 0, lows + 1
+	local d = tonumber(html5.run("window.boomLow ? window.boomLow() : '0'")) or 0
+	if d > 0 then app.dpr = d print("smaller picture", d) else lows = 2 end
+end
+
+local env = { cmd = cmd, app = app, P = P, fight = fight, scene = scene, cam = cam, studio = studio, home = home, work = work, pr = pr, war = war, isle = isle, crew = crew, rewards = rewards, shop = shop, E = E, H = H, B = B, levels = levels, clock = clock, portal = portal, extra = extra, i18n = i18n,
+	start = start, menu = menu, view = view, popup = popup, aimv = require("src.view.aim"), loot = loot, later = later, advance = advance, refresh = refresh, changed = changed, fx = fx, audio = audio, lessons = lessons, V = V }
+setmetatable(env, { __index = _G })
+
+function on_message(_, id, _, sender) packs.message(id, sender) end
+
+function update(self, dt)
+	local slow = math.min(dt, 0.1)
+	self.t = self.t + slow
+	resize()
+	away(dt)
+	local ad = portal.ad_active()
+	for _, q in ipairs(app.take()) do local f = cmd[q[1]] if f then f(q[2], q[3]) else print("ERROR: no command " .. tostring(q[1])) end end
+	audio.update(slow)
+	app.fps = (app.fps or 60) * 0.95 + 0.05 / math.max(dt, 0.001)
+	if fight.on then
+		if not ad then
+			fight.update(slow)
+			if app.screen == "battle" and not app.popup then watch(dt) end
+		end
+	else home.update(slow, self.t, work.who) end
+	lessons.update()
+	scene.update(slow, self.t, app.screen == "battle" and fight.B and fight.B.wind or nil)
+	studio.update(slow)
+	cam.update(slow)
+	fx.update(slow, self.t)
+	self.tick = self.tick + dt
+	if self.tick > 1 then
+		self.tick = 0
+		if app.screen == "menu" and not app.busy and app.page ~= "build" then
+			local s = badges()
+			if s ~= app.sign then app.sign = s app.redraw() end
+		end
+	end
+	bridge.update(dt, report, function(line)
+		local f, err = loadstring(line)
+		if not f then print("ERROR: " .. tostring(err)) return end
+		setfenv(f, env)
+		local ok, e = pcall(f)
+		if not ok then print("ERROR: " .. tostring(e)) end
+	end)
+end

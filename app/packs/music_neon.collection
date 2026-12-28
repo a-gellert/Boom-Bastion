@@ -1,0 +1,6 @@
+name: "p_music_neon"
+instances {
+  id: "a"
+  prototype: "/app/packs/music_neon.go"
+}
+scale_along_z: 0

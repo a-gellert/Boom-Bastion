@@ -1,0 +1,10 @@
+mesh: "/art/models/world/plane.glb"
+name: "{{NAME}}"
+materials {
+  name: "default"
+  material: "/art/materials/cloud.material"
+  textures {
+    sampler: "sheet"
+    texture: "/art/photos/blank.png"
+  }
+}

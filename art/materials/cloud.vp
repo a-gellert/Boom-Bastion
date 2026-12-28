@@ -1,0 +1,36 @@
+#version 140
+
+// A cloud: a square with a picture from art/photos/clouds.jpg (tools/sky/blender/clouds.py): 2 x 4 shapes in three grey layers.
+in highp vec4 position;
+in highp mat4 mtx_world;
+in mediump vec4 tint; // x: which of the eight, y: haze, z: how solid, w: how fast it changes
+out highp vec2 var_uv;
+out mediump vec2 var_at;
+out mediump vec2 var_scr;
+out mediump vec4 var_tint;
+out mediump vec4 var_wave;
+
+uniform vs_uniforms
+{
+    highp mat4 mtx_view;
+    highp mat4 mtx_proj;
+    highp vec4 time;
+};
+
+void main()
+{
+    vec2 q = position.xy * 0.5 + 0.5;
+    float f = floor(tint.x + 0.5);
+    float row = floor(f * 0.5);
+    vec2 in_ = mix(vec2(0.004), vec2(0.996), q);
+    var_uv = vec2((f - row * 2.0 + in_.x) * 0.25, (row + in_.y) * 0.125);
+    var_at = q;
+    var_tint = tint;
+    // slow waves for the billows, every cloud has its own moment
+    float s = time.x * tint.w;
+    var_wave = mod(vec4(s, s * 0.73, s * 0.87, s * 0.61) + vec4(0.0, 1.7, 3.1, 4.6) + mtx_world[1].y * 5.0, 6.2831853);
+    vec4 p = vec4(position.xyz, 1.0);
+    p.y += sin(time.x * 0.25 + mtx_world[3].x * 0.3) * 0.012 * q.y;
+    gl_Position = mtx_proj * (mtx_view * (mtx_world * p));
+    var_scr = gl_Position.xy / gl_Position.w * 0.5 + 0.5;
+}

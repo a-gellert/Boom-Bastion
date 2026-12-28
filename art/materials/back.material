@@ -1,0 +1,36 @@
+name: "back"
+tags: "back"
+vertex_program: "/art/materials/back.vp"
+fragment_program: "/art/materials/back.fp"
+vertex_space: VERTEX_SPACE_LOCAL
+vertex_constants {
+  name: "mtx_view"
+  type: CONSTANT_TYPE_VIEW
+}
+vertex_constants {
+  name: "mtx_proj"
+  type: CONSTANT_TYPE_PROJECTION
+}
+fragment_constants {
+  name: "time"
+  type: CONSTANT_TYPE_USER
+  value {
+    x: 0
+    y: 1
+    z: 0
+    w: 0
+  }
+}
+attributes {
+  name: "tint"
+  semantic_type: SEMANTIC_TYPE_NONE
+  double_values {
+    v: 0.3
+    v: 0.4
+    v: 0.9
+    v: 1
+  }
+  data_type: TYPE_FLOAT
+  vector_type: VECTOR_TYPE_VEC4
+  step_function: VERTEX_STEP_FUNCTION_INSTANCE
+}

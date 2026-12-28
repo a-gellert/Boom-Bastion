@@ -1,0 +1,308 @@
+{
+  "$schema": "https://bridge.playgama.com/v2/stable/schema.json",
+  "sendAnalyticsEvents": true,
+  "disableLoadingLogo": true,
+  "device": {
+    "useBuiltInOrientationPopup": false,
+    "supportedOrientations": [
+      "landscape"
+    ]
+  },
+  "platforms": {
+    "yandex": {
+      "useSignedData": false
+    },
+    "crazy_games": {
+      "isSandbox": false,
+      "useUserToken": false
+    },
+    "game_distribution": {
+      "gameId": ""
+    }
+  },
+  "advertisement": {
+    "useBuiltInErrorPopup": false,
+    "minimumDelayBetweenInterstitial": 60,
+    "interstitial": {
+      "preloadOnStart": "after_battle",
+      "placements": [
+        {
+          "id": "after_battle"
+        }
+      ]
+    },
+    "rewarded": {
+      "preloadOnStart": "gold_x3",
+      "placements": [
+        {
+          "id": "gold_x3"
+        },
+        {
+          "id": "revive"
+        },
+        {
+          "id": "card"
+        }
+      ]
+    },
+    "banner": {
+      "placements": [
+        {
+          "id": "menu"
+        }
+      ]
+    }
+  },
+  "leaderboards": [
+    {
+      "id": "league",
+      "isMain": true,
+      "yandex": "league"
+    }
+  ],
+  "payments": [
+    {
+      "id": "starter",
+      "yandex": {
+        "id": "starter"
+      },
+      "playgama": {
+        "amount": 0.99
+      }
+    },
+    {
+      "id": "noads",
+      "yandex": {
+        "id": "noads"
+      },
+      "playgama": {
+        "amount": 1.99
+      }
+    },
+    {
+      "id": "legend",
+      "yandex": {
+        "id": "legend"
+      },
+      "playgama": {
+        "amount": 4.99
+      }
+    },
+    {
+      "id": "gems_s",
+      "yandex": {
+        "id": "gems_s"
+      },
+      "playgama": {
+        "amount": 0.79
+      }
+    },
+    {
+      "id": "gems_m",
+      "yandex": {
+        "id": "gems_m"
+      },
+      "playgama": {
+        "amount": 2.49
+      }
+    },
+    {
+      "id": "gems_l",
+      "yandex": {
+        "id": "gems_l"
+      },
+      "playgama": {
+        "amount": 7.49
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "win_1",
+      "name": "First win"
+    },
+    {
+      "id": "win_25",
+      "name": "25 wins"
+    },
+    {
+      "id": "win_100",
+      "name": "100 wins"
+    },
+    {
+      "id": "ko_50",
+      "name": "Knock out 50 enemies"
+    },
+    {
+      "id": "ko_500",
+      "name": "Knock out 500 enemies"
+    },
+    {
+      "id": "blocks_100",
+      "name": "Break 100 blocks"
+    },
+    {
+      "id": "blocks_2000",
+      "name": "Break 2000 blocks"
+    },
+    {
+      "id": "sink_5",
+      "name": "Break 5 crystals"
+    },
+    {
+      "id": "sink_50",
+      "name": "Break 50 crystals"
+    },
+    {
+      "id": "trick_100",
+      "name": "100 tricks in flight"
+    },
+    {
+      "id": "fallen_20",
+      "name": "Throw 20 enemies overboard"
+    },
+    {
+      "id": "crew_8",
+      "name": "8 fighters in the crew"
+    },
+    {
+      "id": "crew_18",
+      "name": "All 18 fighters"
+    },
+    {
+      "id": "level_5",
+      "name": "A fighter at level 5"
+    },
+    {
+      "id": "level_10",
+      "name": "A fighter at level 10"
+    },
+    {
+      "id": "map_20",
+      "name": "Complete 20 levels"
+    },
+    {
+      "id": "map_60",
+      "name": "Complete the whole map"
+    },
+    {
+      "id": "stars_60",
+      "name": "60 stars"
+    },
+    {
+      "id": "stars_180",
+      "name": "All 180 stars"
+    },
+    {
+      "id": "trip_7",
+      "name": "Finish an expedition"
+    },
+    {
+      "id": "league_4",
+      "name": "Golden League"
+    },
+    {
+      "id": "crystal_10",
+      "name": "Crystal at level 10"
+    }
+  ],
+  "dailyRewards": {
+    "rewards": [
+      "gems_2",
+      "gold_50",
+      "gems_2",
+      "gold_80",
+      "gems_3",
+      "gold_120",
+      "gems_5"
+    ],
+    "cycle": true,
+    "resetOnMiss": false
+  },
+  "tasks": [
+    {
+      "id": "career",
+      "type": "permanent",
+      "items": [
+        {
+          "id": "career_battle",
+          "targets": [
+            {
+              "id": "battle",
+              "amount": 50
+            }
+          ],
+          "rewards": [
+            {
+              "id": "gems",
+              "amount": 30
+            }
+          ]
+        },
+        {
+          "id": "career_win",
+          "targets": [
+            {
+              "id": "win",
+              "amount": 60
+            }
+          ],
+          "rewards": [
+            {
+              "id": "gems",
+              "amount": 50
+            }
+          ]
+        },
+        {
+          "id": "career_ko",
+          "targets": [
+            {
+              "id": "ko",
+              "amount": 300
+            }
+          ],
+          "rewards": [
+            {
+              "id": "gems",
+              "amount": 50
+            }
+          ]
+        },
+        {
+          "id": "career_chest",
+          "targets": [
+            {
+              "id": "chest",
+              "amount": 40
+            }
+          ],
+          "rewards": [
+            {
+              "id": "gems",
+              "amount": 40
+            }
+          ]
+        },
+        {
+          "id": "career_upgrade",
+          "targets": [
+            {
+              "id": "upgrade",
+              "amount": 40
+            }
+          ],
+          "rewards": [
+            {
+              "id": "gems",
+              "amount": 40
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "crossPromo": {
+    "source": "platform"
+  }
+}

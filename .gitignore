@@ -16,3 +16,9 @@ serviceAccountKey.json
 
 # Browser profiles written by tools/web_smoke.js
 _prof_*
+
+# Python
+__pycache__/
+
+# Upload archives of tools/sky/build.py --zip
+/boom_bastion_*.zip

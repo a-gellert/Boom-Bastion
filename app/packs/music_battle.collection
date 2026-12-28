@@ -1,0 +1,6 @@
+name: "p_music_battle"
+instances {
+  id: "a"
+  prototype: "/app/packs/music_battle.go"
+}
+scale_along_z: 0

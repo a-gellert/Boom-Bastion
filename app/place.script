@@ -1,0 +1,4 @@
+-- The body of an arena: lives in a collection of its own (app/packs), turns with the field.
+local F = require("src.view.field")
+function init() go.set_rotation(F.quat) end
+function on_message(_, id) if id == hash("turn") then go.set_rotation(F.quat) end end

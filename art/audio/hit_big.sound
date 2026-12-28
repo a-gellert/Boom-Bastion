@@ -1,0 +1,4 @@
+sound: "/art/audio/hit_big.ogg"
+looping: 0
+group: "master"
+gain: 1.0

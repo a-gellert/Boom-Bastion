@@ -1,0 +1,61 @@
+#version 140
+
+// Blocks, gears, shells, islands, tools/sky/blender/world.py. Parts: 2 turns: anim.y about Z (a barrel), anim.z a lid, 3 and 4 turn all the time or flap: anim.x speed, 5 floats up and down, 6 a flag
+in highp vec4 position;
+in mediump vec3 normal;
+in mediump vec4 color;
+in highp vec2 texcoord0;
+in highp vec2 texcoord1;
+in highp mat4 mtx_world;
+in mediump vec4 paint1; // team; a < 0: mirrored
+in mediump vec4 paint2; // stand
+in mediump vec4 tint;   // rgb light, a white flash
+in mediump vec4 anim;
+
+out mediump vec3 var_normal;
+out highp vec3 var_view;
+out mediump vec4 var_color;
+out mediump vec4 var_tint;
+
+uniform vs_uniforms
+{
+    highp mat4 mtx_view;
+    highp mat4 mtx_proj;
+    highp vec4 time;
+};
+
+mat3 rx(float a) { float s = sin(a), c = cos(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
+mat3 rz(float a) { float s = sin(a), c = cos(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
+mat3 ry(float a) { float s = sin(a), c = cos(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
+
+void main()
+{
+    vec3 p = position.xyz;
+    vec3 n = normal;
+    int part = int(texcoord0.x + 0.5);
+    if (part > 0) {
+        vec3 piv = vec3(1.0 - texcoord0.y, texcoord1.x, 1.0 - texcoord1.y);
+        vec3 q = p - piv;
+        mat3 m = mat3(1.0);
+        if (part == 2) m = rz(anim.y) * rx(anim.z);
+        else if (part == 3) m = anim.w > 1.5 ? rx(-0.15 + sin(time.x * 9.0 + anim.y) * 0.75) : anim.w > 0.5 ? ry(time.x * anim.x) : rz(time.x * anim.x);
+        else if (part == 4) m = rx(0.15 - sin(time.x * 9.0 + anim.y) * 0.75);
+        else if (part == 5) { q.y += sin(time.x * 2.2 + anim.y) * 0.05; m = ry(sin(time.x * 0.9 + anim.y) * 0.5); }
+        else if (part == 6) { float d = clamp(-q.x * 1.4, 0.0, 1.0); q.z += sin(q.x * 6.0 + time.x * 5.0) * 0.10 * d; q.y += sin(q.x * 5.0 + time.x * 4.0) * 0.03 * d; }
+        p = piv + m * q;
+        n = m * n;
+    }
+    if (paint1.a < 0.0) { p.x = -p.x; n.x = -n.x; } // the right island is a mirror of the left one
+    vec4 w = mtx_world * vec4(p, 1.0);
+    vec3 eye = -(mtx_view[3].xyz * mat3(mtx_view));
+    var_normal = mat3(mtx_world) * n;
+    var_view = eye - w.xyz;
+    float code = floor(color.a * 7.0 + 0.5);
+    vec3 c = color.rgb;
+    if (code == 1.0) c *= paint1.rgb;
+    else if (code == 2.0) c *= paint2.rgb;
+    else if (code == 3.0) c *= paint1.rgb * (1.05 + 0.25 * sin(time.x * 5.0));
+    var_color = vec4(c, code);
+    var_tint = tint;
+    gl_Position = mtx_proj * (mtx_view * w);
+}
