@@ -14,7 +14,7 @@ game_debug.log
 google-services.json
 serviceAccountKey.json
 
-# Browser profiles written by tools/web_smoke.js
+# Browser profiles written by tools/sky/web_smoke.js
 _prof_*
 
 # Python

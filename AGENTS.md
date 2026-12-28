@@ -7,7 +7,7 @@
 
 ## Project facts
 - The game is Boom Bastion (3D islands): `app/`, `src/`, `art/`, `webres/`, `tools/sky/`. See `README.md`.
-- The 2D game "Bastion Blast" (`main/`, `gui/`, `lua_modules/`, `input/`, the scripts right in `tools/`) is not built any more.
+- The old 2D game "Bastion Blast" was removed; its last state is commit `737bc23`.
 - Engine: Defold 1.14, Lua, `shared_state = 1`. No external game dependencies.
 - Only `app/main.script` may call `go.*`; the GUI script sends commands with `app.send(cmd, a, b)`.
 - `require` only with a literal string, otherwise the module is not in the build.

@@ -80,6 +80,4 @@ sky to 60-65 % in the last. A player with 14 battles a day finishes the map in a
 
 ## The old game
 
-`main/`, `gui/`, `lua_modules/`, `input/`, `references/`, `store/` (except `store/sky`), `wasm-web/`,
-`RELEASE_PLAN.md` and the scripts right in `tools/` belong to the 2D game "Bastion Blast" and are not
-part of the build any more.
+The 2D game "Bastion Blast" was removed; its last state is commit `737bc23`.

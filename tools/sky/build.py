@@ -11,7 +11,7 @@
   ... --stage=имя                     своя папка сборки и dist/web/<имя>
 
 Проект копируется во временную папку, и там правятся зависимости и HTML-шаблон: game.project репозитория не меняется.
-Старая игра (main, gui, lua_modules, input) в сборку не попадает. Defold ищется в DEFOLD_HOME и обычных местах.
+Defold ищется в DEFOLD_HOME и обычных местах.
 """
 import glob
 import hashlib
